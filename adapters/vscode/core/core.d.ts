@@ -1,0 +1,101 @@
+// Kotlin Multiplatform core（core/src/commonMain）的 JS 产物类型声明。
+// 运行时文件 core.js 由 adapters/vscode/scripts/build-core-js.mjs 生成，
+// 内容 = kotlin/JS 产物中 local.autoclaw.core 命名空间的扁平导出。
+
+export interface StatusEntry {
+  /** index 状态位（X） */
+  x: string;
+  /** 工作树状态位（Y） */
+  y: string;
+  /** 相对工作树的 POSIX 路径（重命名/复制时为新路径） */
+  path: string;
+  /** 重命名/复制时的原路径 */
+  origPath: string | null;
+}
+
+export interface ParsedStatus {
+  branch: string | null;
+  upstream: string | null;
+  ahead: number | null;
+  behind: number | null;
+  entries: StatusEntry[];
+}
+
+export interface GroupedStatus {
+  index: StatusEntry[];
+  worktree: StatusEntry[];
+  conflict: StatusEntry[];
+}
+
+export interface WrapperMatch {
+  gitDir: string | null;
+  workTree: string | null;
+}
+
+export interface WikiMatch {
+  start: number;
+  end: number;
+  query: string;
+}
+
+export interface RelPathMatch {
+  typed: string;
+  dirPart: string;
+}
+
+export interface GraphCommit {
+  graph: string;
+  id: string;
+  parents: string[];
+  shortId: string;
+  author: string;
+  time: number;
+  subject: string;
+}
+
+export function normalizePath(p: string | null | undefined): string | null;
+export function lower(s: string | null | undefined): string;
+
+export function parseWrapperScript(text: string): WrapperMatch;
+export function isWrapperScriptName(name: string | null | undefined): boolean;
+
+export function parseStatus(zText: string): ParsedStatus;
+export function splitGroups(entries: StatusEntry[]): GroupedStatus;
+export function isConflict(x: string, y: string): boolean;
+
+export function findWikiPrefix(before: string): WikiMatch | null;
+export function matchRelPath(before: string): RelPathMatch | null;
+export function relDirPart(q: string): string | null;
+export function trailingWordLen(rest: string): number;
+
+export function parseGraphLog(stdout: string): GraphCommit[];
+export function relTime(sec: number): string;
+
+export function defaultSameNameInput(fileName: string | null | undefined): string;
+export function pickSameNameTarget(
+  rawName: string | null | undefined,
+  taken: string[],
+  maxSeq: number,
+): string | null;
+export function defaultDataFileName(fileName: string | null | undefined): string;
+export function pickDataFileTarget(
+  fileName: string | null | undefined,
+  taken: string[],
+  maxSeq: number,
+): string | null;
+export function isValidCustomSuffix(suffix: string | null | undefined): boolean;
+export function customRuleBaseName(
+  fileName: string | null | undefined,
+  suffix: string | null | undefined,
+): string;
+export function pickCustomRuleTarget(
+  fileName: string | null | undefined,
+  suffix: string | null | undefined,
+  taken: string[],
+  maxSeq: number,
+): string | null;
+export function renderCustomTemplate(
+  template: string | null | undefined,
+  sourceName: string | null | undefined,
+  targetName: string | null | undefined,
+): string;
