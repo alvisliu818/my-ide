@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+.intellijPlatform/
+build/
+**/build/
+
+# Node / VS Code 适配层
+node_modules/
+**/node_modules/
+adapters/vscode/dist/
+adapters/vscode/tmp/
+adapters/vscode/core/core.js
+adapters/vscode/*.vsix
+
+# IDE / 系统
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# 项目隐私记忆（由 E:\HOME\Code 私有仓跟踪）
+.workbuddy/

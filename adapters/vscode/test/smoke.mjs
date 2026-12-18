@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+// Kotlin Multiplatform core 的 JS 产物（npm run core 生成）
+const require = createRequire(import.meta.url);
+const core = require('../core/core.js');
+
+const CODE = 'E:/HOME/Code';
+
+// 1) 真实包装脚本解析
+const my = core.parseWrapperScript(readFileSync(`${CODE}/myobsidian-gl.sh`, 'utf8'));
+assert.equal(my.gitDir, 'E:/HOME/Code/obsidian-my-obsidian-git');
+assert.equal(my.workTree, 'E:/HOME/Code/obsidian/obsidian-my-obsidian');
+
+const fwd = core.parseWrapperScript(readFileSync(`${CODE}/gl.sh`, 'utf8'));
+assert.ok(!fwd.gitDir && !fwd.workTree, '转发脚本（gl.sh）应被自然跳过');
+
+console.log('✓ myobsidian-gl.sh 解析正确；gl.sh 转发脚本被跳过');
+console.log('  — 工作区根目录全部 gl 脚本的发现结果 —');
+for (const f of readdirSync(CODE)) {
+  if (core.isWrapperScriptName(f)) {
+    const m = core.parseWrapperScript(readFileSync(`${CODE}/${f}`, 'utf8'));
+    console.log(`  ${f} → ${m.gitDir ? `${m.workTree} ⇄ ${m.gitDir}` : '(转发/无绑定，跳过)'}`);
+  }
+}
+
+// 2) 合成 status：中文路径 + 重命名 + 暂存后又修改 + 删除 + 未跟踪
+const z =
+  '## main...origin/main [ahead 1, behind 2]\0MM 工作/文件.md\0R  新位置/新名.md\0旧位置/旧名.md\0?? 未跟踪 新文件.md\0 D 删了.md\0';
+const parsed = core.parseStatus(z);
+assert.ok(Array.isArray(parsed.entries), 'entries 应是 JS 数组');
+assert.equal(parsed.branch, 'main');
+assert.equal(parsed.upstream, 'origin/main');
+assert.equal(parsed.ahead, 1);
+assert.equal(parsed.behind, 2);
+assert.equal(parsed.entries.length, 4);
+const g = core.splitGroups(parsed.entries);
+assert.equal(g.index.length, 2, 'index 组应为 MM + R');
+assert.equal(g.worktree.length, 3, 'worktree 组应为 MM + ?? + D');
+const ren = parsed.entries.find((e) => e.x === 'R');
+assert.equal(ren.origPath, '旧位置/旧名.md');
+console.log('✓ status 解析（中文路径/重命名/双状态/删除）正确');
+
+// 3) 真实分离仓库只读探测：与扩展运行时的命令完全一致
+try {
+  const out = execFileSync(
+    'git',
+    [
+      '-c', 'core.quotepath=false',
+      '--git-dir', 'E:/HOME/Code/obsidian-my-obsidian-git',
+      '--work-tree', 'E:/HOME/Code/obsidian/obsidian-my-obsidian',
+      'status', '--porcelain', '-z', '-b', '--untracked-files=normal',
+    ],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+  );
+  const real = core.parseStatus(out);
+  console.log(`✓ 真实 myobsidian 仓库只读探测：分支 ${real.branch}，变更条目 ${real.entries.length}`);
+} catch (e) {
+  console.log(`（提示）真实仓库探测未成功（git 不可用或路径变化）：${String(e).split('\n')[0]}`);
+}
+
+// 4) 补全上下文（[[ 可在行中；./ 需整体匹配）
+const wiki = core.findWikiPrefix('text = "[[src/ma');
+assert.equal(wiki.start, 8);
+assert.equal(wiki.end, 16);
+assert.equal(wiki.query, 'src/ma');
+assert.equal(core.findWikiPrefix('text = "[src/ma'), null);
+const rel = core.matchRelPath('./sub/');
+assert.equal(rel.typed, './sub/');
+assert.equal(rel.dirPart, './sub/');
+assert.equal(core.matchRelPath('x ./sub/'), null);
+assert.equal(core.relDirPart('.'), '.');
+assert.equal(core.relDirPart('..'), '..');
+assert.equal(core.relDirPart('../a/b/'), '../a/b/');
+assert.equal(core.relDirPart('src/ma'), null);
+assert.equal(core.trailingWordLen('abc]])'), 3);
+assert.equal(core.trailingWordLen('abc def'), 3);
+console.log('✓ 补全上下文判定正确');
+
+// 5) 新建同名其他文件：默认输入（base + 点号）与同名最小序号
+assert.equal(core.defaultSameNameInput('test.py'), 'test.');
+assert.equal(core.defaultSameNameInput('Makefile'), 'Makefile.');
+assert.equal(core.defaultSameNameInput('a.b.py'), 'a.b.');
+assert.equal(core.pickSameNameTarget('test.md', [], 10000), 'test.md');
+assert.equal(core.pickSameNameTarget(' test.md ', [], 10000), 'test.md');
+assert.equal(core.pickSameNameTarget('test.md', ['test.md'], 10000), 'test_0.md');
+assert.equal(core.pickSameNameTarget('test.md', ['test.md', 'test_0.md', 'test_2.md'], 10000), 'test_1.md');
+assert.equal(core.pickSameNameTarget('bar.txt', ['bar.txt', 'bar_0.txt'], 10000), 'bar_1.txt');
+assert.equal(core.pickSameNameTarget('noext', ['noext'], 10000), 'noext_0');
+assert.equal(core.pickSameNameTarget('TEST.md', ['test.md'], 10000), 'TEST_0.md');
+const full = ['t.md'];
+for (let i = 0; i < 10000; i++) {
+  full.push(`t_${i}.md`);
+}
+assert.equal(core.pickSameNameTarget('t.md', full, 10000), null);
+console.log('✓ 新建同名其他文件：默认输入 + 同名最小序号（含上限）正确');
+
+// 6) 生成同名数据文件：<base>_data<ext>，已存在取最小未占用序号
+assert.equal(core.defaultDataFileName('test.py'), 'test_data.py');
+assert.equal(core.defaultDataFileName('a.b.py'), 'a.b_data.py');
+assert.equal(core.defaultDataFileName('Makefile'), 'Makefile_data');
+assert.equal(core.defaultDataFileName('.gitignore'), '.gitignore_data');
+assert.equal(core.defaultDataFileName(''), '');
+assert.equal(core.defaultDataFileName(null), '');
+assert.equal(core.pickDataFileTarget('test.py', [], 10000), 'test_data.py');
+assert.equal(core.pickDataFileTarget('test.py', ['test.py'], 10000), 'test_data.py');
+assert.equal(core.pickDataFileTarget('test.py', ['test_data.py'], 10000), 'test_data_0.py');
+assert.equal(
+  core.pickDataFileTarget('test.py', ['test_data.py', 'test_data_0.py', 'test_data_2.py'], 10000),
+  'test_data_1.py',
+);
+assert.equal(core.pickDataFileTarget('TEST.py', ['test_data.py'], 10000), 'TEST_data_0.py');
+assert.equal(core.pickDataFileTarget('Makefile', ['makefile_data'], 10000), 'Makefile_data_0');
+const dataFull = ['t_data.py'];
+for (let i = 0; i < 10000; i++) {
+  dataFull.push(`t_data_${i}.py`);
+}
+assert.equal(core.pickDataFileTarget('t.py', dataFull, 10000), null);
+console.log('✓ 生成同名数据文件：基准名 + 最小未占用序号（含上限）正确');
+
+// 7) 配置生成的自定义同名文件规则：后缀校验 / 目标名 / 模板渲染
+assert.equal(core.isValidCustomSuffix('_data'), true);
+assert.equal(core.isValidCustomSuffix('.data'), true);
+assert.equal(core.isValidCustomSuffix(''), false);
+assert.equal(core.isValidCustomSuffix(null), false);
+assert.equal(core.isValidCustomSuffix('a/b'), false);
+assert.equal(core.isValidCustomSuffix('a b'), false);
+assert.equal(core.customRuleBaseName('test.py', '_data'), 'test_data.py');
+assert.equal(core.customRuleBaseName('a.b.py', '.spec'), 'a.b.spec.py');
+assert.equal(core.customRuleBaseName('Makefile', '_cfg'), 'Makefile_cfg');
+assert.equal(core.customRuleBaseName('test.py', 'a/b'), '');
+assert.equal(core.pickCustomRuleTarget('test.py', '_data', [], 10000), 'test_data.py');
+assert.equal(core.pickCustomRuleTarget('test.py', '_data', ['test_data.py'], 10000), 'test_data_0.py');
+assert.equal(
+  core.pickCustomRuleTarget('test.py', '_data', ['test_data.py', 'test_data_0.py', 'test_data_2.py'], 10000),
+  'test_data_1.py',
+);
+assert.equal(core.pickCustomRuleTarget('test.py', 'a/b', [], 10000), null);
+assert.equal(
+  core.renderCustomTemplate('src={{source}} base={{base}} dst={{target}}\\nend', 'test.py', 'test_data.py'),
+  'src=test.py base=test dst=test_data.py\nend',
+);
+assert.equal(core.renderCustomTemplate('', 'test.py', 'test_data.py'), '');
+assert.equal(core.renderCustomTemplate(null, 'test.py', 'test_data.py'), '');
+console.log('✓ 配置生成规则：后缀校验 + 目标名 + 模板渲染正确');
+
+// 8) 提交图表与路径归一化
+const logLine = '* \x01abc\x1fp1 p2\x1fabc123\x1fAnn\x1f1700000000\x1fsubject\x1f';
+const commits = core.parseGraphLog(logLine);
+assert.equal(commits.length, 1);
+assert.equal(commits[0].id, 'abc');
+assert.deepEqual(commits[0].parents, ['p1', 'p2']);
+assert.equal(commits[0].shortId, 'abc123');
+assert.equal(commits[0].time, 1700000000);
+assert.equal(core.relTime(Date.now() / 1000), '刚刚');
+assert.equal(core.normalizePath('E:\\a\\b\\'), 'E:/a/b');
+assert.equal(core.normalizePath('E:/'), 'E:');
+assert.equal(core.normalizePath(''), null);
+console.log('✓ 提交图解析 + 路径归一化正确');
+
+console.log('全部冒烟测试通过');

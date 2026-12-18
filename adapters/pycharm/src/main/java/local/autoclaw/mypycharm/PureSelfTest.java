@@ -1,0 +1,245 @@
+package local.autoclaw.mypycharm;
+
+import local.autoclaw.core.CompletionKt;
+import local.autoclaw.core.GraphCommit;
+import local.autoclaw.core.GraphKt;
+import local.autoclaw.core.NamingKt;
+import local.autoclaw.core.ParsedStatus;
+import local.autoclaw.core.RelPathMatch;
+import local.autoclaw.core.StatusEntry;
+import local.autoclaw.core.StatusKt;
+import local.autoclaw.core.WikiMatch;
+import local.autoclaw.core.WrapperMatch;
+import local.autoclaw.core.WrapperScriptKt;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 适配层 + Kotlin core 的冒烟测试，对齐 adapters/vscode 的 test/smoke.mjs：
+ * ① 真实包装脚本解析（myobsidian-gl.sh 命中、gl.sh 转发脚本跳过）；
+ * ② 合成 status 解析（中文路径/重命名/双状态/删除）；
+ * ③ 真实分离仓库只读探测（与运行时完全一致的命令）；
+ * ④ 同名文件系列 / 补全上下文 / 提交图解析断言。
+ * 直接 `java local.autoclaw.mypycharm.PureSelfTest [codeRoot]` 运行。
+ */
+public final class PureSelfTest {
+    private static int failures = 0;
+
+    public static void main(String[] args) {
+        String code = args.length > 0 ? args[0] : "E:/HOME/Code";
+
+        // 1) 真实包装脚本解析
+        try {
+            String my = Files.readString(Path.of(code, "myobsidian-gl.sh"));
+            WrapperMatch m = WrapperScriptKt.parseWrapperScript(my);
+            eq(m.getGitDir(), "E:/HOME/Code/obsidian-my-obsidian-git", "myobsidian gitDir");
+            eq(m.getWorkTree(), "E:/HOME/Code/obsidian/obsidian-my-obsidian", "myobsidian workTree");
+            String fwd = Files.readString(Path.of(code, "gl.sh"));
+            WrapperMatch f = WrapperScriptKt.parseWrapperScript(fwd);
+            check(f.getGitDir() == null && f.getWorkTree() == null, "转发脚本（gl.sh）应被自然跳过");
+            System.out.println("OK myobsidian-gl.sh 解析正确；gl.sh 转发脚本被跳过");
+            System.out.println("  — Code 根目录全部 gl 脚本的发现结果 —");
+            try (var s = Files.list(Path.of(code))) {
+                s.map(p -> p.getFileName().toString())
+                        .filter(WrapperScriptKt::isWrapperScriptName)
+                        .sorted()
+                        .forEach(name -> {
+                            try {
+                                WrapperMatch w = WrapperScriptKt.parseWrapperScript(Files.readString(Path.of(code, name)));
+                                System.out.println("  " + name + " → "
+                                        + (w.getGitDir() != null ? w.getWorkTree() + " ⇄ " + w.getGitDir() : "(转发/无绑定，跳过)"));
+                            } catch (Exception e) {
+                                System.out.println("  " + name + " → (读取失败: " + e.getMessage() + ")");
+                            }
+                        });
+            }
+        } catch (Exception e) {
+            fail("真实包装脚本解析失败: " + e);
+        }
+
+        // 2) 合成 status：中文路径 + 重命名 + 暂存后又修改 + 删除 + 未跟踪
+        String z = "## main...origin/main [ahead 1, behind 2]\0MM 工作/文件.md\0R  新位置/新名.md\0旧位置/旧名.md\0?? 未跟踪 新文件.md\0 D 删了.md\0";
+        ParsedStatus parsed = StatusKt.parseStatus(z);
+        eq(parsed.getBranch(), "main", "branch");
+        eq(parsed.getUpstream(), "origin/main", "upstream");
+        eq(String.valueOf(parsed.getAhead()), "1", "ahead");
+        eq(String.valueOf(parsed.getBehind()), "2", "behind");
+        eq(String.valueOf(parsed.getEntries().length), "4", "entries");
+        var g = StatusKt.splitGroups(parsed.getEntries());
+        check(g.getIndex().length == 2, "index 组应为 MM + R，实际 " + g.getIndex().length);
+        check(g.getWorktree().length == 3, "worktree 组应为 MM + ?? + D，实际 " + g.getWorktree().length);
+        StatusEntry ren = null;
+        for (StatusEntry e : parsed.getEntries()) {
+            if (e.getX().equals("R")) {
+                ren = e;
+                break;
+            }
+        }
+        check(ren != null && "旧位置/旧名.md".equals(ren.getOrigPath()), "重命名原路径解析");
+        System.out.println("OK status 解析（中文路径/重命名/双状态/删除）正确");
+
+        // 3) 真实分离仓库只读探测：与插件运行时的命令完全一致
+        try {
+            GitCmd.Result r = GitCmd.git(
+                    "E:/HOME/Code/obsidian-my-obsidian-git",
+                    List.of("status", "--porcelain", "-z", "-b", "--untracked-files=normal"),
+                    "E:/HOME/Code/obsidian/obsidian-my-obsidian", 30000);
+            if (r.code == 0) {
+                ParsedStatus real = StatusKt.parseStatus(r.stdout);
+                System.out.println("OK 真实 myobsidian 仓库只读探测：分支 " + real.getBranch()
+                        + "，变更条目 " + real.getEntries().length);
+            } else {
+                System.out.println("（提示）真实仓库探测未成功（git 不可用或路径变化）：" + r.firstStderrLine());
+            }
+        } catch (Exception e) {
+            System.out.println("（提示）真实仓库探测异常：" + e);
+        }
+
+        // 补充：补全上下文检测（对齐 completion.ts：[[ 可在行中；./ 需在行首）
+        String doc = "text = \"[[src/ma";
+        completionCtxCheck(doc, doc.length(), "src/ma", false);
+        doc = "./sub/";
+        completionCtxCheck(doc, doc.length(), "./sub/", true);
+        System.out.println("OK 补全上下文检测正确");
+
+        // 4) 新建同名其他文件：默认输入（base + 点号）与同名最小序号
+        eq(NamingKt.defaultSameNameInput("test.py"), "test.", "默认输入保留 base + 点号");
+        eq(NamingKt.defaultSameNameInput("Makefile"), "Makefile.", "无扩展名默认输入");
+        eq(NamingKt.defaultSameNameInput("a.b.py"), "a.b.", "多段扩展名默认输入");
+        eq(NamingKt.pickSameNameTarget("test.md", arr(), 10000), "test.md", "未占用原样返回");
+        eq(NamingKt.pickSameNameTarget(" test.md ", arr(), 10000), "test.md", "输入 trim");
+        eq(NamingKt.pickSameNameTarget("test.md", arr("test.md"), 10000), "test_0.md", "同名加序号");
+        eq(NamingKt.pickSameNameTarget("test.md", arr("test.md", "test_0.md", "test_2.md"), 10000),
+                "test_1.md", "取最小未占用序号（跳过空洞）");
+        eq(NamingKt.pickSameNameTarget("bar.txt", arr("bar.txt", "bar_0.txt"), 10000),
+                "bar_1.txt", "整名修改后仍按新名加序号");
+        eq(NamingKt.pickSameNameTarget("noext", arr("noext"), 10000), "noext_0", "无扩展名也能加序号");
+        eq(NamingKt.pickSameNameTarget("TEST.md", arr("test.md"), 10000), "TEST_0.md", "大小写不敏感比较、保留原大小写");
+        Set<String> full = new HashSet<>();
+        full.add("t.md");
+        for (int i = 0; i < 10000; i++) {
+            full.add("t_" + i + ".md");
+        }
+        check(NamingKt.pickSameNameTarget("t.md", full.toArray(new String[0]), 10000) == null, "序号用尽返回 null");
+        System.out.println("OK 新建同名其他文件：默认输入 + 同名最小序号（含上限）正确");
+
+        // 5) 生成同名数据文件：<base>_data<ext>，已存在取最小未占用序号
+        eq(NamingKt.defaultDataFileName("test.py"), "test_data.py", "数据文件基准名");
+        eq(NamingKt.defaultDataFileName("a.b.py"), "a.b_data.py", "多段扩展名数据文件名");
+        eq(NamingKt.defaultDataFileName("Makefile"), "Makefile_data", "无扩展名数据文件名");
+        eq(NamingKt.defaultDataFileName(".gitignore"), ".gitignore_data", "点开头文件名");
+        eq(NamingKt.defaultDataFileName(""), "", "空文件名返回空");
+        eq(NamingKt.defaultDataFileName(null), "", "null 文件名返回空");
+        eq(NamingKt.pickDataFileTarget("test.py", arr(), 10000), "test_data.py", "未占用原样返回基准名");
+        eq(NamingKt.pickDataFileTarget("test.py", arr("test.py"), 10000), "test_data.py", "源文件自身不占用目标名");
+        eq(NamingKt.pickDataFileTarget("test.py", arr("test_data.py"), 10000),
+                "test_data_0.py", "数据文件已存在加序号");
+        eq(NamingKt.pickDataFileTarget("test.py", arr("test_data.py", "test_data_0.py", "test_data_2.py"), 10000),
+                "test_data_1.py", "取最小未占用序号（跳过空洞）");
+        eq(NamingKt.pickDataFileTarget("TEST.py", arr("test_data.py"), 10000),
+                "TEST_data_0.py", "大小写不敏感比较、保留原大小写");
+        eq(NamingKt.pickDataFileTarget("Makefile", arr("makefile_data"), 10000),
+                "Makefile_data_0", "无扩展名数据文件也能加序号");
+        Set<String> dataFull = new HashSet<>();
+        dataFull.add("t_data.py");
+        for (int i = 0; i < 10000; i++) {
+            dataFull.add("t_data_" + i + ".py");
+        }
+        check(NamingKt.pickDataFileTarget("t.py", dataFull.toArray(new String[0]), 10000) == null, "数据文件序号用尽返回 null");
+        System.out.println("OK 生成同名数据文件：基准名 + 最小未占用序号（含上限）正确");
+
+        // 6) 配置生成的自定义同名文件规则：后缀校验 / 目标名 / 模板渲染
+        check(NamingKt.isValidCustomSuffix("_data"), "合法后缀");
+        check(NamingKt.isValidCustomSuffix(".data"), "允许含点号后缀");
+        check(!NamingKt.isValidCustomSuffix(""), "空后缀非法");
+        check(!NamingKt.isValidCustomSuffix(null), "null 后缀非法");
+        check(!NamingKt.isValidCustomSuffix("a/b"), "含斜杠后缀非法");
+        check(!NamingKt.isValidCustomSuffix("a b"), "含空白后缀非法");
+        eq(NamingKt.customRuleBaseName("test.py", "_data"), "test_data.py", "规则基准名");
+        eq(NamingKt.customRuleBaseName("a.b.py", ".spec"), "a.b.spec.py", "多段扩展名规则基准名");
+        eq(NamingKt.customRuleBaseName("Makefile", "_cfg"), "Makefile_cfg", "无扩展名规则基准名");
+        eq(NamingKt.customRuleBaseName("test.py", "a/b"), "", "非法后缀返回空");
+        eq(NamingKt.pickCustomRuleTarget("test.py", "_data", arr(), 10000),
+                "test_data.py", "规则未占用原样返回");
+        eq(NamingKt.pickCustomRuleTarget("test.py", "_data", arr("test_data.py"), 10000),
+                "test_data_0.py", "规则已存在加序号");
+        eq(NamingKt.pickCustomRuleTarget("test.py", "_data", arr("test_data.py", "test_data_0.py", "test_data_2.py"), 10000),
+                "test_data_1.py", "规则取最小未占用序号（跳过空洞）");
+        eq(NamingKt.pickCustomRuleTarget("test.py", "a/b", arr(), 10000),
+                null, "非法后缀目标名为 null");
+        eq(NamingKt.renderCustomTemplate("src={{source}} base={{base}} dst={{target}}\\nend",
+                        "test.py", "test_data.py"),
+                "src=test.py base=test dst=test_data.py\nend", "模板占位符与换行");
+        eq(NamingKt.renderCustomTemplate("", "test.py", "test_data.py"), "", "空模板");
+        eq(NamingKt.renderCustomTemplate(null, "test.py", "test_data.py"), "", "null 模板");
+        System.out.println("OK 配置生成规则：后缀校验 + 目标名 + 模板渲染正确");
+
+        // 7) 提交图解析（core 单一实现，两端共用）
+        String logLine = "* \u0001abc\u001fp1 p2\u001fabc123\u001fAnn\u001f1700000000\u001fsubject\u001f";
+        GraphCommit[] commits = GraphKt.parseGraphLog(logLine);
+        check(commits.length == 1, "提交图应解析出 1 条");
+        if (commits.length == 1) {
+            eq(commits[0].getId(), "abc", "提交 id");
+            eq(String.valueOf(commits[0].getParents().length), "2", "父提交数");
+            eq(commits[0].getShortId(), "abc123", "短哈希");
+            eq(String.valueOf(commits[0].getTime()), "1.7E9", "提交时间");
+        }
+        System.out.println("OK 提交图解析正确");
+
+        if (failures > 0) {
+            System.out.println(failures + " 项断言失败");
+            System.exit(1);
+        }
+        System.out.println("全部冒烟测试通过");
+    }
+
+    private static String[] arr(String... values) {
+        return values;
+    }
+
+    private static void completionCtxCheck(String docText, int offset, String expectQuery, boolean expectRelative) {
+        int lineStart = docText.lastIndexOf('\n', Math.max(0, offset - 1)) + 1;
+        String before = docText.substring(lineStart, offset);
+        String query;
+        boolean relative;
+        WikiMatch w = CompletionKt.findWikiPrefix(before);
+        if (w != null) {
+            query = w.getQuery();
+            relative = CompletionKt.relDirPart(query) != null;
+        } else {
+            RelPathMatch r = CompletionKt.matchRelPath(before);
+            if (r == null) {
+                fail("补全上下文未命中: " + before);
+                return;
+            }
+            query = r.getTyped();
+            relative = true;
+        }
+        eq(query, expectQuery, "query（" + before + "）");
+        eq(String.valueOf(relative), String.valueOf(expectRelative), "relative（" + before + "）");
+    }
+
+    private static void eq(Object actual, Object expect, String what) {
+        boolean ok = actual == null ? expect == null : String.valueOf(actual).equals(String.valueOf(expect));
+        check(ok, what + " 期望 [" + expect + "] 实际 [" + actual + "]");
+    }
+
+    private static void check(boolean ok, String what) {
+        if (!ok) {
+            failures++;
+            System.out.println("FAIL " + what);
+        }
+    }
+
+    private static void fail(String msg) {
+        failures++;
+        System.out.println("FAIL " + msg);
+    }
+
+    private PureSelfTest() {
+    }
+}

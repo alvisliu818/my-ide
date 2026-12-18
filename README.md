@@ -1,0 +1,98 @@
+# my-ide
+
+PyCharm 插件与 VS Code 扩展的单仓：**平台无关主代码只有一份（Kotlin Multiplatform）**，两端只保留适配层。
+
+```
+my-ide/
+├─ core/                     Kotlin Multiplatform 主代码（唯一事实来源）
+│  └─ src/commonMain/kotlin/local/autoclaw/core/
+│     ├─ PathUtil.kt         路径归一化
+│     ├─ WrapperScript.kt    *-gl.sh 的 --git-dir / --work-tree 解析
+│     ├─ Status.kt           git status --porcelain -z 解析 / 暂存-工作树-冲突分组
+│     ├─ Completion.kt       [[ 与 ./ 相对路径补全上下文判定
+│     ├─ Graph.kt            git log --graph 解析 / 相对时间
+│     └─ Naming.kt           同名文件系列命名规则 / 序号 / 模板渲染
+├─ adapters/
+│  ├─ pycharm/               IntelliJ 平台适配层（Java，VCS/UI/设置持久化）
+│  └─ vscode/                VS Code 适配层（TypeScript，SCM/补全/树视图）
+├─ scripts/build.ps1         一键构建两端产物
+└─ gradle.properties         统一 Gradle 属性（含 Kotlin/JS 与 PyCharm 打包开关）
+```
+
+## 共享方式
+
+- `core` 同时产出 **JVM jar**（PyCharm 适配层 `implementation(project(":core"))` 直接调用）
+  与 **Kotlin/JS CommonJS**（`adapters/vscode` 用 esbuild 打包进扩展）。
+- 纯逻辑只写一次；两端适配层不复制算法，只做平台接线：
+  - PyCharm：`MyReposService` / `MyChangeProvider` / `MyGraphPanel` / `MyCompletionContributor` / 同名文件 Actions；
+  - VS Code：`binding.ts` / `scm.ts` / `graph.ts` / `completion.ts` / 同名文件命令。
+- 两端的冒烟测试跑同一套语义断言：
+  - PyCharm：`:adapters:pycharm:selfTest`（Java main，直接调用 core jar）；
+  - VS Code：`npm test`（Node 加载 core.js）。
+
+## 功能（两端一致）
+
+1. **Python 路径补全**：`[[` 提示工作区文件（相对内容根，上限 2000，排除
+   `node_modules/.git/__pycache__/.venv/venv/dist/out/tmp/.vs`）；`[[./`、`[[../`、`[[.`、`[[..`
+   或行首 `./`、`../a/b/` 按当前文件目录提示相对路径；目录带 `/` 尾巴并排前；
+   插入时替换光标后的半截词。
+2. **分离 git 仓库绑定**：自动发现各根目录 `*-gl.sh` 中的 `--git-dir` / `--work-tree`
+   （注释行忽略，纯转发脚本跳过），把 `.git` 外迁的仓库接入 IDE 版本控制；目录内已有
+   自管 `.git` 时让给内置 Git 集成（可 force 接管）。
+3. **提交图表**：`git log --graph -n 300`，跟随当前文件所属仓库；点提交 → 变更文件 → 差异。
+4. **新建同名 MD 文件**：同目录创建 `<base>.md`（已存在则直接打开）；PyCharm 可下方分栏，
+   VS Code 由 `myVscode.openMdInSplitDown` 控制。
+5. **新建同名其他文件**：弹框预填 `<base>.`（光标停在点号后，整名可改），补全扩展名后创建；
+   同名已存在取最小未占用序号（`foo.md` → `foo_0.md` → `foo_1.md`…）。
+6. **生成同名文件**：`<base>_<n><ext>`（最小未占用序号）；设置可复制源内容，默认空文件。
+7. **生成同名数据文件**：`<base>_data<ext>`；已存在取最小序号（`test_data_0.py`…）。
+8. **按配置生成同名文件**：设置里维护规则（菜单文本 / 后缀 / 模板 / 复制源内容），
+   每条规则即时成为一个动作，无需重装或重启。
+
+## 构建
+
+前置：JDK 25（本机 `JAVA_HOME` 已指向），Node 18+，PyCharm 2026.3 位于
+`D:/programs/PyCharm 2026.3`（构建脚本通过无空格 junction `D:/programs/PyCharm2026.3` 引用）。
+
+Gradle 用户目录固定在 `E:\HOME\Runtime\gradle-myide`（其中 `init.gradle` 配了阿里云镜像，
+避开直连 Cloudflare 的慢速；Kotlin 2.5.0 依赖也缓存于此）：
+
+```powershell
+# 一键：core → PyCharm 插件 → core.js → 类型检查 → 扩展打包 → 冒烟测试 → VSIX
+pwsh scripts\build.ps1
+```
+
+分步：
+
+```powershell
+$env:GRADLE_USER_HOME = 'E:\HOME\Runtime\gradle-myide'
+.\gradlew.bat :core:assemble                 # JVM jar + Kotlin/JS 产物
+.\gradlew.bat :adapters:pycharm:selfTest     # core JVM 冒烟测试
+.\gradlew.bat :adapters:pycharm:buildPlugin  # adapters/pycharm/build/distributions/my-pycharm-1.0.0.zip
+
+cd adapters\vscode
+npm ci
+npm run core      # 把 Kotlin/JS 产物摊平成 core/core.js
+npm run check     # tsc --noEmit
+npm run bundle    # dist/my-vscode.js
+npm test          # 同一套语义断言（Node）
+npm run package   # my-vscode-1.0.0.vsix
+```
+
+## 设置对照
+
+| 语义 | PyCharm（Settings → Tools → My PyCharm） | VS Code（settings.json） |
+| --- | --- | --- |
+| 自动发现 `*-gl.sh` | `自动发现`（默认开） | `myVscode.autoDiscover`（默认开） |
+| 手动绑定 | 绑定表格（工作树 / git 目录 / 名称 / 强制接管） | `myVscode.bindings` |
+| 同名 MD 下方分栏 | `新建同名 MD 文件后在下方分栏打开`（默认开） | `myVscode.openMdInSplitDown`（默认开） |
+| 生成同名文件复制内容 | `生成同名文件时复制原文件内容`（默认关） | `myVscode.sameNameFileCopyContent`（默认关） |
+| 自定义同名文件规则 | 规则表格（菜单文本 / 后缀 / 模板 / 复制源内容） | `myVscode.customFileRules`（数组） |
+
+## 备注
+
+- PyCharm 2026.3 的 `lib/` 不含 `kotlin-stdlib`，因此 `gradle.properties` 关闭了
+  IntelliJ Platform Gradle Plugin 的默认沙箱排除，`kotlin-stdlib` 会随插件 zip 一起分发。
+- VS Code 的右键菜单是静态贡献，无法像 IntelliJ 那样动态生成子菜单；因此
+  「按配置生成同名文件」在 VS Code 里是一个命令 + QuickPick 选择规则，改配置同样即时生效。
+- `adapters/pycharm/updatePlugins.xml` 仍指向旧仓库的 0.2.9 发行；发布新仓库 1.0.0 发行时需更新 URL。
