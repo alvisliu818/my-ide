@@ -447,10 +447,17 @@ export function activate(ctx: vscode.ExtensionContext): void {
     void vscode.window.showErrorMessage(`My VS Code：${msg}`);
   };
 
-  /** 打开新建文件；splitDown 时先拆出下方分栏（无编辑器时调用方应回退 false）。 */
+  /** 打开新建文件；splitDown 时复用上次分栏出来的下方分组，避免每次右键都再拆一栏。 */
+  let mdSplitColumn: number | undefined;
   const openCreated = async (uri: vscode.Uri, splitDown = false): Promise<void> => {
     if (splitDown) {
+      const reuse = vscode.window.tabGroups.all.find((g) => g.viewColumn === mdSplitColumn);
+      if (reuse) {
+        await vscode.window.showTextDocument(uri, { viewColumn: reuse.viewColumn, preview: false });
+        return;
+      }
       await vscode.commands.executeCommand('workbench.action.splitEditorDown');
+      mdSplitColumn = vscode.window.tabGroups.activeTabGroup?.viewColumn;
     }
     await vscode.window.showTextDocument(uri, { preview: false });
   };
