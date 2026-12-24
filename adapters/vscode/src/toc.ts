@@ -5,7 +5,7 @@ import {
   TocMarker,
   TocNode,
   buildTocTree,
-  computeTocTextEdits,
+  computeTocTextEditsForFile,
   editTocDropOn,
   editTocIndent,
   editTocMoveToRoot,
@@ -348,7 +348,7 @@ export class TocProvider
         if (!text.includes('toc[')) {
           continue;
         }
-        const edits = computeTocTextEdits(text, plan.changes);
+        const edits = computeTocTextEditsForFile(text, rel, plan.changes);
         for (const e of edits) {
           workspaceEdit.replace(
             uri,

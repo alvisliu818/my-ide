@@ -334,6 +334,16 @@ assert.equal(
   applyTocEdits(inlineText, core.computeTocTextEdits(inlineText, inlinePlan.changes)),
   'x = 1  # toc[2][A] toc[3][B]\n# toc[0][bad] toc[1][C]\n',
 );
+// HTML 文档里的源码片段（<pre> 内）不是注释，不能算 toc 标记，也不能被改写
+const htmlDoc = '<html>\n<pre>\n  toc[1][入口]\n</pre>\n<!-- toc[2][说明] -->\n</html>\n';
+const htmlMarkers = core.scanToc(htmlDoc, 'docs/demo.html');
+assert.equal(htmlMarkers.length, 1);
+assert.equal(htmlMarkers[0].path, '2');
+assert.equal(htmlMarkers[0].title, '说明');
+assert.equal(htmlMarkers[0].line, 5);
+const htmlEdits = core.computeTocTextEditsForFile(htmlDoc, 'docs/demo.html', [{ oldPath: '2', newPath: '3' }]);
+assert.equal(htmlEdits.length, 1);
+assert.equal(applyTocEdits(htmlDoc, htmlEdits), '<html>\n<pre>\n  toc[1][入口]\n</pre>\n<!-- toc[3][说明] -->\n</html>\n');
 console.log('✓ TOC 缩进/取消缩进/拖拽排序 + 自动改序号（环形/重复/占位/单行多标记）正确');
 
 console.log('全部冒烟测试通过');

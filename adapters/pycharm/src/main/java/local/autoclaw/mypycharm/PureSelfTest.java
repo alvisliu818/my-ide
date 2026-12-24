@@ -255,6 +255,18 @@ public final class PureSelfTest {
         eq(tocDedupRoots.length, 3, "toc 重复收录后顶层节点数不变");
         eq(tocDedupRoots[0].getDuplicates(), 0, "toc 完全相同标记去重后不报重复");
         eq(tocDedupRoots[1].getChildren()[0].getDuplicates(), 1, "toc 不同标题的同位置仍报重复");
+        // HTML 文档里的源码片段（<pre> 内）不是注释，不能算 toc 标记，也不能被改写
+        String tocHtml = "<html>\n<pre>\n  toc[1][入口]\n</pre>\n<!-- toc[2][说明] -->\n</html>\n";
+        TocMarker[] tocHtmlMarkers = TocKt.scanToc(tocHtml, "docs/demo.html");
+        eq(tocHtmlMarkers.length, 1, "html 只扫描注释内的 toc 标记");
+        eq(tocHtmlMarkers[0].getPath(), "2", "html 注释标记位置");
+        eq(tocHtmlMarkers[0].getLine(), 5, "html 注释标记行号");
+        TocTextEdit[] tocHtmlEdits = TocKt.computeTocTextEditsForFile(tocHtml, "docs/demo.html",
+                new TocPathChange[]{new TocPathChange("2", "3")});
+        eq(tocHtmlEdits.length, 1, "html 只改写注释内标记");
+        eq(applyTocEdits(tocHtml, tocHtmlEdits),
+                "<html>\n<pre>\n  toc[1][入口]\n</pre>\n<!-- toc[3][说明] -->\n</html>\n",
+                "html 注释外片段保持不变");
         System.out.println("OK TOC 标记解析 + 大纲树组装（数字排序/占位/重复）正确");
 
         // 9) TOC 树编辑：缩进 / 取消缩进 / 拖拽排序自动改序号 + 文本改写（含环形编号交换/重复标记/单行多标记）

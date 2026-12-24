@@ -155,3 +155,5 @@ export function editTocMoveInto(roots: TocNode[], selected: string[], targetPath
 export function editTocMoveToRoot(roots: TocNode[], selected: string[]): TocEditPlan;
 export function editTocDropOn(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
 export function computeTocTextEdits(text: string, changes: TocPathChange[]): TocTextEdit[];
+/** 按文件类型过滤（文档/标记语言只改 HTML 注释内的标记）后计算文本改写。 */
+export function computeTocTextEditsForFile(text: string, file: string, changes: TocPathChange[]): TocTextEdit[];

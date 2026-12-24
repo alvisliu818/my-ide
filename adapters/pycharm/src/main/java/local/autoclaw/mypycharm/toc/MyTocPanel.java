@@ -542,7 +542,8 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         int[] applied = {0};
         try {
             WriteCommandAction.runWriteCommandAction(project, "重排 TOC 大纲", "MyPycharmToc", () -> {
-                for (VirtualFile vf : currentFileMap.values()) {
+                for (Map.Entry<String, VirtualFile> entry : currentFileMap.entrySet()) {
+                    VirtualFile vf = entry.getValue();
                     if (vf == null || !vf.isValid()) {
                         continue;
                     }
@@ -550,7 +551,7 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
                     if (doc == null) {
                         continue;
                     }
-                    TocTextEdit[] edits = TocKt.computeTocTextEdits(doc.getText(), changes);
+                    TocTextEdit[] edits = TocKt.computeTocTextEditsForFile(doc.getText(), entry.getKey(), changes);
                     if (edits.length == 0) {
                         continue;
                     }
