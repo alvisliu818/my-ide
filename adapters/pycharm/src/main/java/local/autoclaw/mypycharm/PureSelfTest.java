@@ -378,6 +378,52 @@ public final class PureSelfTest {
         eq(TocKt.computeTocTextEdits(dupText, dupPlan.getChanges()).length, 2, "TOC 重复标记两处都改写");
         eq(applyTocEdits(dupText, TocKt.computeTocTextEdits(dupText, dupPlan.getChanges())),
                 "# toc[1][A]\n# toc[1.1][B]\n# toc[1.1][B2]\n", "TOC 重复标记改写结果");
+
+        // 下移并空出序号：节点及后续同级的后代同步改序号，已有空号也保留
+        String shiftText = "# toc[1][A]\n# toc[2][B]\n# toc[2.1][B1]\n# toc[2.2][B2]\n"
+                + "# toc[3][C]\n# toc[3.1][C1]\n";
+        TocNode[] shiftRoots = TocKt.buildTocTree(TocKt.scanToc(shiftText, "shift.py"));
+        TocEditPlan shiftPlan = TocKt.editTocShiftDown(shiftRoots, "2", 2);
+        check(shiftPlan.getChanged(), "TOC 下移并空出序号应变化");
+        eq(shiftPlan.getRoots().length, 3, "TOC 下移后顶层节点数不变");
+        eq(shiftPlan.getRoots()[0].getPath(), "1", "TOC 下移前一个节点不变");
+        eq(shiftPlan.getRoots()[1].getPath(), "4", "TOC 下移目标 2→4");
+        eq(shiftPlan.getRoots()[1].getChildren()[0].getPath(), "4.1", "TOC 下移目标后代 2.1→4.1");
+        eq(shiftPlan.getRoots()[1].getChildren()[1].getPath(), "4.2", "TOC 下移目标后代 2.2→4.2");
+        eq(shiftPlan.getRoots()[2].getPath(), "5", "TOC 下移后续同级 3→5");
+        eq(shiftPlan.getRoots()[2].getChildren()[0].getPath(), "5.1", "TOC 下移后续同级后代 3.1→5.1");
+        Map<String, String> shiftMap = tocChangeMap(shiftPlan.getChanges());
+        eq(shiftMap.get("2"), "4", "TOC 下移映射 2→4");
+        eq(shiftMap.get("3.1"), "5.1", "TOC 下移映射 3.1→5.1");
+        eq(TocKt.computeTocTextEdits(shiftText, shiftPlan.getChanges()).length, 5,
+                "TOC 下移改写 5 处标记");
+        eq(applyTocEdits(shiftText, TocKt.computeTocTextEdits(shiftText, shiftPlan.getChanges())),
+                "# toc[1][A]\n# toc[4][B]\n# toc[4.1][B1]\n# toc[4.2][B2]\n"
+                        + "# toc[5][C]\n# toc[5.1][C1]\n",
+                "TOC 下移并空出序号文本改写结果");
+        // 已经空出过序号的树再次下移，保留已有空号（4→6、5→7）
+        TocEditPlan shiftAgain = TocKt.editTocShiftDown(shiftPlan.getRoots(), "4", 2);
+        eq(shiftAgain.getRoots()[1].getPath(), "6", "TOC 已有空号时再次下移 4→6");
+        eq(shiftAgain.getRoots()[2].getPath(), "7", "TOC 已有空号时后续同级 5→7");
+        eq(shiftAgain.getRoots()[1].getChildren()[1].getPath(), "6.2", "TOC 再次下移后代 4.2→6.2");
+        // 嵌套节点下移：只影响它的同级与后代
+        TocEditPlan nestedShift = TocKt.editTocShiftDown(shiftRoots, "2.1", 2);
+        eq(nestedShift.getRoots()[1].getPath(), "2", "TOC 嵌套节点下移时父节点不变");
+        eq(nestedShift.getRoots()[1].getChildren()[0].getPath(), "2.3", "TOC 嵌套节点 2.1 下移 2→2.3");
+        eq(nestedShift.getRoots()[1].getChildren()[1].getPath(), "2.4", "TOC 嵌套节点后续同级 2.2→2.4");
+        eq(nestedShift.getRoots()[2].getPath(), "3", "TOC 嵌套节点下移不影响父级的后续同级");
+        // 非法参数与重复标记
+        TocEditPlan zeroShift = TocKt.editTocShiftDown(shiftRoots, "2", 0);
+        check(!zeroShift.getChanged(), "TOC 下移 0 个序号不生效");
+        check(zeroShift.getMessage() != null && !zeroShift.getMessage().isEmpty(), "TOC 下移非法参数带提示");
+        String shiftDupText = "# toc[1][A]\n# toc[2][B]\n# toc[2][B2]\n";
+        TocNode[] shiftDupRoots = TocKt.buildTocTree(TocKt.scanToc(shiftDupText, "shiftdup.py"));
+        TocEditPlan shiftDupPlan = TocKt.editTocShiftDown(shiftDupRoots, "2", 2);
+        eq(shiftDupPlan.getRoots()[1].getOccurrences().length, 2, "TOC 下移后重复位置的全部标记仍保留");
+        eq(TocKt.computeTocTextEdits(shiftDupText, shiftDupPlan.getChanges()).length, 2,
+                "TOC 下移时重复位置两处标记都改写");
+        eq(applyTocEdits(shiftDupText, TocKt.computeTocTextEdits(shiftDupText, shiftDupPlan.getChanges())),
+                "# toc[1][A]\n# toc[4][B]\n# toc[4][B2]\n", "TOC 下移重复标记改写结果");
         String inlineText = "x = 1  # toc[1][A] toc[2][B]\n# toc[0][bad] toc[3][C]\n";
         TocNode[] inlineRoots = TocKt.buildTocTree(TocKt.scanToc(inlineText, "inline.py"));
         TocEditPlan inlinePlan = TocKt.editTocMoveBefore(inlineRoots, arr("3"), "1");

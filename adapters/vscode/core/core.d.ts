@@ -162,6 +162,8 @@ export function editTocMoveBefore(roots: TocNode[], selected: string[], targetPa
 export function editTocMoveAfter(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
 export function editTocMoveInto(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
 export function editTocMoveToRoot(roots: TocNode[], selected: string[]): TocEditPlan;
+/** 节点往下移 gap 个序号并空出 gap 个空号，后面的同级节点及双方后代同步改序号。 */
+export function editTocShiftDown(roots: TocNode[], targetPath: string, gap: number): TocEditPlan;
 export function editTocDropOn(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
 export function computeTocTextEdits(text: string, changes: TocPathChange[]): TocTextEdit[];
 /** 按文件类型过滤（文档/标记语言只改 HTML 注释内的标记）后计算文本改写。 */

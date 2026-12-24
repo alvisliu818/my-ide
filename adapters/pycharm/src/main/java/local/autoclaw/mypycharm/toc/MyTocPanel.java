@@ -22,6 +22,7 @@ import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ProjectRootManager;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.SimpleToolWindowPanel;
 import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.vfs.VFileProperty;
@@ -197,6 +198,7 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         DefaultActionGroup popupGroup = new DefaultActionGroup();
         popupGroup.add(new IndentAction());
         popupGroup.add(new OutdentAction());
+        popupGroup.add(new ShiftDownAction());
         popupGroup.addSeparator();
         popupGroup.add(new RefreshAction());
         PopupHandler.installPopupMenu(tree, popupGroup, "MyPycharmTocPopup");
@@ -575,6 +577,37 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         applyPlan(plan, selected);
     }
 
+    /** 右键「下移并空出序号…」：把当前节点及后续同级节点（含后代）序号整体下移 N，中间空出 N 个空号。 */
+    private void shiftDownSelected() {
+        if (project.isDisposed()) {
+            return;
+        }
+        List<String> selected = selectedPaths();
+        if (selected.isEmpty()) {
+            return;
+        }
+        String target = selected.get(0);
+        String input = Messages.showInputDialog(project,
+                "往下移几个序号（中间空出同样数量的空号），后面的同级节点及其后代也会同步改序号：",
+                "下移并空出序号", Messages.getQuestionIcon(), "1", null);
+        if (input == null) {
+            return;
+        }
+        int gap;
+        try {
+            gap = Integer.parseInt(input.trim());
+        } catch (NumberFormatException ex) {
+            MyUi.info(project, "My Pycharm：请输入大于 0 的整数");
+            return;
+        }
+        if (gap <= 0) {
+            MyUi.info(project, "My Pycharm：请输入大于 0 的整数");
+            return;
+        }
+        TocEditPlan plan = TocKt.editTocShiftDown(currentRoots, target, gap);
+        applyPlan(plan, List.of(target));
+    }
+
     private void applyPlan(TocEditPlan plan, List<String> selectedOldPaths) {
         if (!plan.getChanged()) {
             String msg = plan.getMessage();
@@ -865,12 +898,23 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
 
     private final class OutdentAction extends EditSelectedAction {
         OutdentAction() {
-            super("取消缩进", "把选中节点提升为父节点之后的同级节点（Shift+Tab），并自动修改序号");
+            super("取消缩进", "把选中节点提升为父节点之后的同级节点（Shift+Tab）");
         }
 
         @Override
         public void actionPerformed(@NotNull AnActionEvent e) {
             outdentSelected();
+        }
+    }
+
+    private final class ShiftDownAction extends EditSelectedAction {
+        ShiftDownAction() {
+            super("下移并空出序号…", "让节点往下移几个序号，中间空出对应数量的空号，后续同级节点及其后代同步改序号");
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            shiftDownSelected();
         }
     }
 

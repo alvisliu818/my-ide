@@ -609,6 +609,71 @@ fun editTocMoveToRoot(roots: Array<TocNode>, selected: Array<String>): TocEditPl
 }
 
 /**
+ * 节点往下移 `gap` 个序号并空出 `gap` 个空号：该节点及它后面的所有同级节点、以及它们的后代
+ * 序号统一加上 `gap`（保留已有空号与后代相对序号）；节点以前的同级节点不变。
+ * 例：同级 A(1)、B(2)、C(3)，对 B 下移 2 → A(1)、B(4)、C(5)，2、3 空出，B/C 的后代前缀也同步变。
+ */
+@JsExport
+fun editTocShiftDown(roots: Array<TocNode>, targetPath: String, gap: Int): TocEditPlan {
+    val model = cloneTocForest(roots)
+    val target = model.byOldPath[targetPath]
+        ?: return TocEditPlan(false, "找不到目标节点", roots, emptyArray())
+    if (gap <= 0) {
+        return TocEditPlan(false, "下移的序号数必须大于 0", roots, emptyArray())
+    }
+    val siblings = siblingsOf(target, model)
+    val targetIdx = siblings.indexOf(target)
+    if (targetIdx < 0) {
+        return TocEditPlan(false, "找不到目标节点", roots, emptyArray())
+    }
+    val targetSegs = parseTocPath(target.oldPath)
+        ?: return TocEditPlan(false, "目标节点位置号无效", roots, emptyArray())
+    val parentPath = parentPathOf(targetSegs)
+
+    val mapping = LinkedHashMap<String, String>()
+    fun recordUnchanged(list: List<TocMutableNode>) {
+        for (n in list) {
+            n.newPath = n.oldPath
+            mapping[n.oldPath] = n.oldPath
+            recordUnchanged(n.children)
+        }
+    }
+    fun remapSubtree(n: TocMutableNode, newPath: String) {
+        n.newPath = newPath
+        mapping[n.oldPath] = newPath
+        for (c in n.children) {
+            val segs = parseTocPath(c.oldPath) ?: continue
+            remapSubtree(c, "$newPath.${segs.last()}")
+        }
+    }
+    recordUnchanged(model.forest)
+    for (i in targetIdx until siblings.size) {
+        val s = siblings[i]
+        val segs = parseTocPath(s.oldPath) ?: continue
+        val newNumber = segs.last() + gap
+        val newPath = if (parentPath.isEmpty()) newNumber.toString() else "$parentPath.$newNumber"
+        remapSubtree(s, newPath)
+    }
+
+    val changes = ArrayList<TocPathChange>()
+    fun emitChanges(list: List<TocMutableNode>) {
+        for (n in list) {
+            changes.add(TocPathChange(n.oldPath, n.newPath))
+            emitChanges(n.children)
+        }
+    }
+    emitChanges(model.forest)
+    fun toNodes(list: List<TocMutableNode>): Array<TocNode> =
+        list.map { n ->
+            TocNode(
+                n.newPath, n.title, n.file, n.line, n.placeholder, n.duplicates, n.occurrences,
+                toNodes(n.children),
+            )
+        }.toTypedArray()
+    return TocEditPlan(true, "", toNodes(model.forest), changes.toTypedArray())
+}
+
+/**
  * 通用「拖到某个节点上」：同一父级下按越过目标的方向重排（从目标前面拖过来 → 放到目标后面；
  * 从后面拖过来 → 放到目标前面），跨父级则挂到目标节点末尾；目标为空时由调用方走 MoveToRoot。
  */
