@@ -18,6 +18,7 @@ public final class MyConfigurable implements Configurable {
     private final Project project;
     private JCheckBox autoDiscover;
     private JCheckBox openMdInSplitDown;
+    private JCheckBox markdownPreviewTopOnOpen;
     private JCheckBox sameNameFileCopyContent;
     private DefaultTableModel model;
     private JTable table;
@@ -46,6 +47,8 @@ public final class MyConfigurable implements Configurable {
         autoDiscover.addActionListener(l -> modified = true);
         openMdInSplitDown = new JCheckBox("新建同名 MD 文件后在下方分栏打开", st.getState().openMdInSplitDown);
         openMdInSplitDown.addActionListener(l -> modified = true);
+        markdownPreviewTopOnOpen = new JCheckBox("打开 Markdown 文件时自动上下分栏（预览在上、编辑在下）", st.getState().markdownPreviewTopOnOpen);
+        markdownPreviewTopOnOpen.addActionListener(l -> modified = true);
         sameNameFileCopyContent = new JCheckBox("生成同名文件时复制原文件内容（关闭则创建空文件）", st.getState().sameNameFileCopyContent);
         sameNameFileCopyContent.addActionListener(l -> modified = true);
 
@@ -141,9 +144,11 @@ public final class MyConfigurable implements Configurable {
         north.setLayout(new BoxLayout(north, BoxLayout.Y_AXIS));
         autoDiscover.setAlignmentX(Component.LEFT_ALIGNMENT);
         openMdInSplitDown.setAlignmentX(Component.LEFT_ALIGNMENT);
+        markdownPreviewTopOnOpen.setAlignmentX(Component.LEFT_ALIGNMENT);
         sameNameFileCopyContent.setAlignmentX(Component.LEFT_ALIGNMENT);
         north.add(autoDiscover);
         north.add(openMdInSplitDown);
+        north.add(markdownPreviewTopOnOpen);
         north.add(sameNameFileCopyContent);
         panel.add(north, BorderLayout.NORTH);
         panel.add(split, BorderLayout.CENTER);
@@ -160,6 +165,7 @@ public final class MyConfigurable implements Configurable {
         MySettings st = MySettings.getInstance(project);
         st.getState().autoDiscover = autoDiscover.isSelected();
         st.getState().openMdInSplitDown = openMdInSplitDown.isSelected();
+        st.getState().markdownPreviewTopOnOpen = markdownPreviewTopOnOpen.isSelected();
         st.getState().sameNameFileCopyContent = sameNameFileCopyContent.isSelected();
         List<MySettings.BindingDef> defs = new ArrayList<>();
         for (int i = 0; i < model.getRowCount(); i++) {
@@ -203,6 +209,7 @@ public final class MyConfigurable implements Configurable {
         MySettings st = MySettings.getInstance(project);
         autoDiscover.setSelected(st.getState().autoDiscover);
         openMdInSplitDown.setSelected(st.getState().openMdInSplitDown);
+        markdownPreviewTopOnOpen.setSelected(st.getState().markdownPreviewTopOnOpen);
         sameNameFileCopyContent.setSelected(st.getState().sameNameFileCopyContent);
         model.setRowCount(0);
         for (MySettings.BindingDef d : st.getState().bindings) {

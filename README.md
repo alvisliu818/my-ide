@@ -56,6 +56,10 @@ my-ide/
    编辑/保存/增删文件自动防抖刷新，树右键菜单可手动刷新。点击节点跳转后仍保持选中（不抢树焦点），
    支持多选；按 `Tab` / `Shift+Tab`（或右键菜单「缩进 / 取消缩进」）调整层级，拖拽排序，
    结构变化后按新顺序把整棵树连续重新编号，并同步改写所有受影响文件里的 `toc[旧序号]` 标记（保留注释其余内容与节点名）。
+10. **Markdown 预览在上、编辑在下**：打开 `.md/.markdown` 文件时（默认自动）排成上下分栏——
+    上方为内置 Markdown 预览、下方为源编辑器（两端的预览/编辑滚动同步由 IDE 内置能力保持）；
+    也可右键或命令面板执行「Markdown：预览在上、编辑在下」重新应用。自动行为可分别在
+    PyCharm 设置页与 `myVscode.markdownPreviewTopOnOpen` 中关闭。
 
 ## 构建
 
@@ -94,6 +98,7 @@ npm run package   # my-vscode-1.0.0.vsix
 | 自动发现 `*-gl.sh` | `自动发现`（默认开） | `myVscode.autoDiscover`（默认开） |
 | 手动绑定 | 绑定表格（工作树 / git 目录 / 名称 / 强制接管） | `myVscode.bindings` |
 | 同名 MD 下方分栏 | `新建同名 MD 文件后在下方分栏打开`（默认开） | `myVscode.openMdInSplitDown`（默认开） |
+| 打开 Markdown 自动「预览在上、编辑在下」 | `打开 Markdown 文件时自动上下分栏（预览在上、编辑在下）`（默认开） | `myVscode.markdownPreviewTopOnOpen`（默认开） |
 | 生成同名文件复制内容 | `生成同名文件时复制原文件内容`（默认关） | `myVscode.sameNameFileCopyContent`（默认关） |
 | 自定义同名文件规则 | 规则表格（菜单文本 / 后缀 / 模板 / 复制源内容） | `myVscode.customFileRules`（数组） |
 

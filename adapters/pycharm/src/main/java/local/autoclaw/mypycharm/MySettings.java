@@ -62,6 +62,7 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
     public static final class State {
         public boolean autoDiscover = true;
         public boolean openMdInSplitDown = true;
+        public boolean markdownPreviewTopOnOpen = true;
         public boolean sameNameFileCopyContent = false;
         public List<BindingDef> bindings = new ArrayList<>();
         public List<CustomFileRule> customFileRules = new ArrayList<>();
@@ -78,6 +79,7 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
     public void loadState(State s) {
         state.autoDiscover = s.autoDiscover;
         state.openMdInSplitDown = s.openMdInSplitDown;
+        state.markdownPreviewTopOnOpen = s.markdownPreviewTopOnOpen;
         state.sameNameFileCopyContent = s.sameNameFileCopyContent;
         state.bindings = s.bindings == null ? new ArrayList<>() : s.bindings;
         state.customFileRules = s.customFileRules == null ? new ArrayList<>() : new ArrayList<>(s.customFileRules);
