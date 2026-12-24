@@ -8,6 +8,9 @@ import local.autoclaw.core.ParsedStatus;
 import local.autoclaw.core.RelPathMatch;
 import local.autoclaw.core.StatusEntry;
 import local.autoclaw.core.StatusKt;
+import local.autoclaw.core.TocKt;
+import local.autoclaw.core.TocMarker;
+import local.autoclaw.core.TocNode;
 import local.autoclaw.core.WikiMatch;
 import local.autoclaw.core.WrapperMatch;
 import local.autoclaw.core.WrapperScriptKt;
@@ -189,6 +192,55 @@ public final class PureSelfTest {
             eq(String.valueOf(commits[0].getTime()), "1.7E9", "提交时间");
         }
         System.out.println("OK 提交图解析正确");
+
+        // 8) TOC 大纲标记解析 + 树组装（core 单一实现，两端共用）
+        String tocText = "\uFEFF# toc[1][总览]\r\n"
+                + "// toc[1.2][配置说明]\r\n"
+                + "<!-- toc[1.10][第十项] -->\n"
+                + "* toc[1.9][第九项]\n"
+                + "x = 1  # toc[2][常见问题] toc[2.1][启动失败] toc[2.1][重复的启动失败]\n"
+                + "# toc[0][非法序号] toc[1.a][非法位置] toc[3][] toc[4][   ] toc[3.2][缺父节点]\n"
+                + "# 普通注释没有标记\n";
+        TocMarker[] tocMarkers = TocKt.scanToc(tocText, "docs/demo.py");
+        eq(tocMarkers.length, 8, "toc 标记数");
+        eq(tocMarkers[0].getPath(), "1", "toc 第一条位置");
+        eq(tocMarkers[0].getTitle(), "总览", "toc 第一条节点名");
+        eq(tocMarkers[0].getFile(), "docs/demo.py", "toc 第一条文件");
+        eq(tocMarkers[0].getLine(), 1, "toc 第一条行号");
+        eq(tocMarkers[1].getPath(), "1.2", "toc 第二条位置");
+        eq(tocMarkers[1].getLine(), 2, "toc 第二条行号");
+        eq(tocMarkers[2].getPath(), "1.10", "toc 1.10 位置");
+        eq(tocMarkers[3].getPath(), "1.9", "toc 1.9 位置");
+        eq(tocMarkers[4].getTitle(), "常见问题", "toc 2 节点名");
+        eq(tocMarkers[5].getPath(), "2.1", "toc 2.1 位置");
+        eq(tocMarkers[7].getPath(), "3.2", "toc 缺父节点的 3.2");
+
+        TocNode[] tocRoots = TocKt.buildTocTree(tocMarkers);
+        eq(tocRoots.length, 3, "toc 顶层节点数");
+        TocNode t1 = tocRoots[0];
+        eq(t1.getPath(), "1", "toc 顶层 1");
+        eq(t1.getTitle(), "总览", "toc 顶层 1 标题");
+        check(!t1.getPlaceholder(), "toc 顶层 1 非占位");
+        eq(t1.getDuplicates(), 0, "toc 顶层 1 无重复");
+        eq(t1.getChildren().length, 3, "toc 1 的子节点数");
+        eq(t1.getChildren()[0].getPath(), "1.2", "toc 数字排序第 1 个");
+        eq(t1.getChildren()[1].getPath(), "1.9", "toc 数字排序 1.9 在 1.10 前");
+        eq(t1.getChildren()[2].getPath(), "1.10", "toc 数字排序 1.10 最后");
+        TocNode t2 = tocRoots[1];
+        eq(t2.getPath(), "2", "toc 顶层 2");
+        eq(t2.getChildren().length, 1, "toc 2 的子节点数");
+        eq(t2.getChildren()[0].getPath(), "2.1", "toc 2.1");
+        eq(t2.getChildren()[0].getDuplicates(), 1, "toc 位置重复计数");
+        TocNode t3 = tocRoots[2];
+        eq(t3.getPath(), "3", "toc 顶层 3");
+        check(t3.getPlaceholder(), "toc 缺父节点占位");
+        eq(t3.getTitle(), "未命名 #3", "toc 占位节点名");
+        check(t3.getFile() == null, "toc 占位节点 file 为 null");
+        eq(t3.getLine(), 0, "toc 占位节点行号 0");
+        eq(t3.getChildren().length, 1, "toc 占位节点子节点数");
+        eq(t3.getChildren()[0].getTitle(), "缺父节点", "toc 3.2 标题");
+        eq(t3.getChildren()[0].getLine(), 6, "toc 3.2 行号");
+        System.out.println("OK TOC 标记解析 + 大纲树组装（数字排序/占位/重复）正确");
 
         if (failures > 0) {
             System.out.println(failures + " 项断言失败");

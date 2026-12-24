@@ -99,3 +99,28 @@ export function renderCustomTemplate(
   sourceName: string | null | undefined,
   targetName: string | null | undefined,
 ): string;
+
+export interface TocMarker {
+  /** 规范化位置路径，如 "1.2" */
+  path: string;
+  title: string;
+  file: string;
+  /** 1-based 行号 */
+  line: number;
+}
+
+export interface TocNode {
+  path: string;
+  title: string;
+  /** 占位节点为 null */
+  file: string | null;
+  /** 1-based 行号；占位节点为 0 */
+  line: number;
+  placeholder: boolean;
+  /** 同一位置号的重复标记数 */
+  duplicates: number;
+  children: TocNode[];
+}
+
+export function scanToc(text: string, file: string): TocMarker[];
+export function buildTocTree(markers: TocMarker[]): TocNode[];

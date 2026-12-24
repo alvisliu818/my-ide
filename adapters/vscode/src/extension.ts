@@ -14,6 +14,7 @@ import {
 } from './pure';
 import { registerPathCompletions } from './completion';
 import { GraphProvider, openCommit as graphOpenCommit } from './graph';
+import { TocProvider } from './toc';
 
 type RepoBag = { repo?: BindingRepo; entries: { entry: StatusEntry; group: string }[] };
 
@@ -36,6 +37,29 @@ export function activate(ctx: vscode.ExtensionContext): void {
   const graph = new GraphProvider(log);
   ctx.subscriptions.push(graph);
   ctx.subscriptions.push(vscode.window.createTreeView('myVscode.graphView', { treeDataProvider: graph }));
+
+  // —— TOC 大纲跳转树 ——
+  const toc = new TocProvider(log);
+  ctx.subscriptions.push(toc);
+  ctx.subscriptions.push(vscode.window.createTreeView('myVscode.tocView', { treeDataProvider: toc }));
+  let tocTimer: NodeJS.Timeout | undefined;
+  const refreshTocSoon = (delay = 800): void => {
+    if (tocTimer) {
+      clearTimeout(tocTimer);
+    }
+    tocTimer = setTimeout(() => {
+      tocTimer = undefined;
+      toc.refresh();
+    }, delay);
+  };
+  ctx.subscriptions.push({
+    dispose: () => {
+      if (tocTimer) {
+        clearTimeout(tocTimer);
+        tocTimer = undefined;
+      }
+    },
+  });
 
   const followEditor = () => {
     const ed = vscode.window.activeTextEditor;
@@ -118,6 +142,15 @@ export function activate(ctx: vscode.ExtensionContext): void {
       }
     }),
     vscode.window.onDidChangeActiveTextEditor(() => followEditor()),
+  );
+
+  // TOC 标记：保存文件 / 增删文件后防抖重扫
+  const tocWatcher = vscode.workspace.createFileSystemWatcher('**/*');
+  ctx.subscriptions.push(
+    tocWatcher,
+    tocWatcher.onDidCreate(() => refreshTocSoon()),
+    tocWatcher.onDidDelete(() => refreshTocSoon()),
+    vscode.workspace.onDidSaveTextDocument(() => refreshTocSoon()),
   );
 
   // —— 命令实参解析 ——
@@ -406,6 +439,15 @@ export function activate(ctx: vscode.ExtensionContext): void {
     const [repo, c] = args as [BindingRepo | undefined, GraphCommit | undefined];
     if (repo && c) {
       await graphOpenCommit(repo, c).catch(errBox);
+    }
+  });
+
+  // —— TOC 大纲跳转树 ——
+
+  reg('myVscode.tocRefresh', () => toc.refresh());
+  reg('myVscode.tocOpen', async (file: unknown, line: unknown) => {
+    if (typeof file === 'string') {
+      await toc.open(file, typeof line === 'number' ? line : 1);
     }
   });
 

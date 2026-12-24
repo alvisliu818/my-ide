@@ -1,7 +1,7 @@
 {
   "name": "my-vscode",
   "displayName": "My VS Code",
-  "description": "个人扩展合集：① Python 里输入 [[ 或 ./ 自动提示文件路径补全；② 把 .git 外迁的分离 git 仓库绑定到源代码管理面板；③ 同名文件系列（同名 MD / 其他文件 / 序号文件 / 数据文件 / 配置规则）生成工具。",
+  "description": "个人扩展合集：① Python 里输入 [[ 或 ./ 自动提示文件路径补全；② 把 .git 外迁的分离 git 仓库绑定到源代码管理面板；③ 同名文件系列（同名 MD / 其他文件 / 序号文件 / 数据文件 / 配置规则）生成工具；④ 注释里的 toc[1.2][节点名] 标记生成大纲跳转树，点击跳到对应文件对应行。",
   "version": "1.0.0",
   "publisher": "autoclaw-local",
   "license": "MIT",
@@ -230,6 +230,15 @@
       {
         "command": "myVscode.customSameNameFile",
         "title": "按配置生成同名文件…"
+      },
+      {
+        "command": "myVscode.tocRefresh",
+        "title": "My VS Code: 刷新大纲跳转树",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "myVscode.tocOpen",
+        "title": "跳转到 TOC 标记"
       }
     ],
     "viewsContainers": {
@@ -246,6 +255,10 @@
         {
           "id": "myVscode.graphView",
           "name": "提交图表"
+        },
+        {
+          "id": "myVscode.tocView",
+          "name": "大纲跳转树"
         }
       ]
     },
@@ -384,6 +397,10 @@
         {
           "command": "myVscode.graphRefresh",
           "when": "myVscode.hasRepos"
+        },
+        {
+          "command": "myVscode.tocOpen",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -396,6 +413,11 @@
           "command": "myVscode.graphRefresh",
           "group": "navigation@2",
           "when": "view == myVscode.graphView"
+        },
+        {
+          "command": "myVscode.tocRefresh",
+          "group": "navigation@1",
+          "when": "view == myVscode.tocView"
         }
       ],
       "scm/title": [
