@@ -41,7 +41,13 @@ export function activate(ctx: vscode.ExtensionContext): void {
   // —— TOC 大纲跳转树 ——
   const toc = new TocProvider(log);
   ctx.subscriptions.push(toc);
-  ctx.subscriptions.push(vscode.window.createTreeView('myVscode.tocView', { treeDataProvider: toc }));
+  const tocView = vscode.window.createTreeView('myVscode.tocView', {
+    treeDataProvider: toc,
+    canSelectMany: true,
+    dragAndDropController: toc,
+  });
+  toc.attachView(tocView);
+  ctx.subscriptions.push(tocView);
   let tocTimer: NodeJS.Timeout | undefined;
   const refreshTocSoon = (delay = 800): void => {
     if (tocTimer) {
@@ -155,6 +161,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       if (
         e.contentChanges.length > 0 &&
         e.document.uri.scheme === 'file' &&
+        !toc.isApplying() &&
         toc.isRelevantDocument(e.document)
       ) {
         refreshTocSoon(500);
@@ -459,6 +466,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
       await toc.open(file, typeof line === 'number' ? line : 1);
     }
   });
+  reg('myVscode.tocIndent', (arg, selected) => toc.editSelected('indent', arg, selected).catch(errBox));
+  reg('myVscode.tocOutdent', (arg, selected) => toc.editSelected('outdent', arg, selected).catch(errBox));
 
   // —— 右键：同名文件系列（纯逻辑在 Kotlin core，这里只做平台接线） ——
 

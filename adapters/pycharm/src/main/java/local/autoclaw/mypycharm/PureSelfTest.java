@@ -8,17 +8,24 @@ import local.autoclaw.core.ParsedStatus;
 import local.autoclaw.core.RelPathMatch;
 import local.autoclaw.core.StatusEntry;
 import local.autoclaw.core.StatusKt;
+import local.autoclaw.core.TocEditPlan;
 import local.autoclaw.core.TocKt;
 import local.autoclaw.core.TocMarker;
 import local.autoclaw.core.TocNode;
+import local.autoclaw.core.TocPathChange;
+import local.autoclaw.core.TocTextEdit;
 import local.autoclaw.core.WikiMatch;
 import local.autoclaw.core.WrapperMatch;
 import local.autoclaw.core.WrapperScriptKt;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -250,6 +257,111 @@ public final class PureSelfTest {
         eq(tocDedupRoots[1].getChildren()[0].getDuplicates(), 1, "toc 不同标题的同位置仍报重复");
         System.out.println("OK TOC 标记解析 + 大纲树组装（数字排序/占位/重复）正确");
 
+        // 9) TOC 树编辑：缩进 / 取消缩进 / 拖拽排序自动改序号 + 文本改写（含环形编号交换/重复标记/单行多标记）
+        String editBase = "# toc[1][总览]\n# toc[1.1][配置]\n# toc[2][常见问题]\n# toc[2.1][启动失败]\n";
+        TocNode[] editRoots = TocKt.buildTocTree(TocKt.scanToc(editBase, "doc.py"));
+        TocEditPlan indentPlan = TocKt.editTocIndent(editRoots, arr("2"));
+        check(indentPlan.getChanged(), "TOC 缩进应发生变化");
+        eq(indentPlan.getRoots().length, 1, "TOC 缩进后顶层只剩 1 个");
+        eq(indentPlan.getRoots()[0].getChildren().length, 2, "TOC 缩进后 1 有 2 个子节点");
+        eq(indentPlan.getRoots()[0].getChildren()[1].getPath(), "1.2", "TOC 缩进后新路径 1.2");
+        eq(indentPlan.getRoots()[0].getChildren()[1].getTitle(), "常见问题", "TOC 缩进后 1.2 标题");
+        eq(indentPlan.getRoots()[0].getChildren()[1].getChildren()[0].getPath(), "1.2.1", "TOC 缩进后代跟着改序号");
+        Map<String, String> indentMap = tocChangeMap(indentPlan.getChanges());
+        eq(indentMap.get("2"), "1.2", "TOC 缩进映射 2→1.2");
+        eq(indentMap.get("2.1"), "1.2.1", "TOC 缩进映射 2.1→1.2.1");
+        TocTextEdit[] indentEdits = TocKt.computeTocTextEdits(editBase, indentPlan.getChanges());
+        eq(indentEdits.length, 2, "TOC 缩进文本替换数");
+        eq(applyTocEdits(editBase, indentEdits),
+                "# toc[1][总览]\n# toc[1.1][配置]\n# toc[1.2][常见问题]\n# toc[1.2.1][启动失败]\n",
+                "TOC 缩进文本改写结果");
+
+        TocEditPlan firstIndent = TocKt.editTocIndent(editRoots, arr("1"));
+        check(!firstIndent.getChanged(), "TOC 第一个节点不能缩进");
+        check(firstIndent.getMessage() != null && !firstIndent.getMessage().isEmpty(), "TOC 不能缩进应带提示");
+        TocEditPlan firstOutdent = TocKt.editTocOutdent(editRoots, arr("1"));
+        check(!firstOutdent.getChanged(), "TOC 顶层节点不能取消缩进");
+
+        // 环形编号交换（一次性匹配原文本，不能顺序替换互相覆盖）
+        String swapText = "# toc[1][A]\n# toc[2][B]\n# toc[3][C]\n";
+        TocNode[] swapRoots = TocKt.buildTocTree(TocKt.scanToc(swapText, "swap.py"));
+        TocEditPlan swapPlan = TocKt.editTocMoveBefore(swapRoots, arr("3"), "1");
+        check(swapPlan.getChanged(), "TOC 拖动 C 到 A 前应变化");
+        eq(swapPlan.getRoots()[0].getTitle(), "C", "TOC 拖动后顶层第一个是 C");
+        eq(swapPlan.getRoots()[1].getTitle(), "A", "TOC 拖动后顶层第二个是 A");
+        eq(swapPlan.getRoots()[2].getTitle(), "B", "TOC 拖动后顶层第三个是 B");
+        Map<String, String> swapMap = tocChangeMap(swapPlan.getChanges());
+        eq(swapMap.get("1"), "2", "TOC 环形映射 1→2");
+        eq(swapMap.get("2"), "3", "TOC 环形映射 2→3");
+        eq(swapMap.get("3"), "1", "TOC 环形映射 3→1");
+        TocTextEdit[] swapEdits = TocKt.computeTocTextEdits(swapText, swapPlan.getChanges());
+        eq(swapEdits.length, 3, "TOC 环形文本替换数");
+        eq(applyTocEdits(swapText, swapEdits), "# toc[2][A]\n# toc[3][B]\n# toc[1][C]\n", "TOC 环形改序号结果");
+
+        // 多选连续块缩进 / 取消缩进
+        String blockText = "# toc[1][A]\n# toc[2][B]\n# toc[3][C]\n# toc[4][D]\n";
+        TocNode[] blockRoots = TocKt.buildTocTree(TocKt.scanToc(blockText, "block.py"));
+        TocEditPlan blockIndent = TocKt.editTocIndent(blockRoots, arr("2", "3"));
+        check(blockIndent.getChanged(), "TOC 多选缩进应变化");
+        eq(blockIndent.getRoots().length, 2, "TOC 多选缩进后顶层 2 个");
+        eq(blockIndent.getRoots()[0].getChildren().length, 2, "TOC 多选缩进后 A 下 2 个节点");
+        eq(blockIndent.getRoots()[0].getChildren()[0].getTitle(), "B", "TOC 多选缩进 B 在前");
+        eq(blockIndent.getRoots()[0].getChildren()[1].getTitle(), "C", "TOC 多选缩进 C 在后");
+        eq(blockIndent.getRoots()[1].getPath(), "2", "TOC 多选缩进后 D 变 2");
+        eq(blockIndent.getRoots()[1].getTitle(), "D", "TOC 多选缩进后 D 标题");
+        TocEditPlan blockOutdent = TocKt.editTocOutdent(blockIndent.getRoots(), arr("1.1", "1.2"));
+        check(blockOutdent.getChanged(), "TOC 多选取消缩进应变化");
+        eq(blockOutdent.getRoots().length, 4, "TOC 多选取消缩进恢复顶层 4 个");
+        String blockIndentedText = applyTocEdits(blockText,
+                TocKt.computeTocTextEdits(blockText, blockIndent.getChanges()));
+        eq(blockIndentedText, "# toc[1][A]\n# toc[1.1][B]\n# toc[1.2][C]\n# toc[2][D]\n", "TOC 多选缩进文本改写结果");
+        eq(applyTocEdits(blockIndentedText,
+                        TocKt.computeTocTextEdits(blockIndentedText, blockOutdent.getChanges())), blockText,
+                "TOC 缩进再取消缩进后文本恢复原序号");
+
+        // 占位父节点：子节点取消缩进后空占位被清理
+        String phText = "# toc[1][A]\n# toc[3.1][C]\n";
+        TocNode[] phRoots = TocKt.buildTocTree(TocKt.scanToc(phText, "ph.py"));
+        TocEditPlan phOutdent = TocKt.editTocOutdent(phRoots, arr("3.1"));
+        check(phOutdent.getChanged(), "TOC 占位下子节点取消缩进应变化");
+        eq(phOutdent.getRoots().length, 2, "TOC 占位清理后顶层 2 个");
+        eq(phOutdent.getRoots()[0].getTitle(), "A", "TOC 占位清理后第 1 个 A");
+        eq(phOutdent.getRoots()[1].getTitle(), "C", "TOC 占位清理后第 2 个 C");
+        eq(phOutdent.getRoots()[1].getPath(), "2", "TOC 占位清理后 C 变 2");
+        eq(applyTocEdits(phText, TocKt.computeTocTextEdits(phText, phOutdent.getChanges())),
+                "# toc[1][A]\n# toc[2][C]\n", "TOC 占位清理文本改写");
+
+        // 拖到节点上：同父级越过目标重排；跨父级挂到目标末尾；禁止拖到自身/子节点下
+        String dropText = "# toc[1][A]\n# toc[1.1][A1]\n# toc[2][B]\n";
+        TocNode[] dropRoots = TocKt.buildTocTree(TocKt.scanToc(dropText, "drop.py"));
+        TocEditPlan dropCross = TocKt.editTocDropOn(dropRoots, arr("2"), "1.1");
+        check(dropCross.getChanged(), "TOC 拖到其他父级节点应变化");
+        eq(dropCross.getRoots().length, 1, "TOC 跨父级拖放后只剩 1 个顶层");
+        eq(dropCross.getRoots()[0].getChildren()[0].getChildren()[0].getPath(), "1.1.1", "TOC 跨父级拖放成为目标子节点");
+        eq(dropCross.getRoots()[0].getChildren()[0].getChildren()[0].getTitle(), "B", "TOC 跨父级拖放节点 B");
+        TocEditPlan dropSame = TocKt.editTocDropOn(dropRoots, arr("2"), "1");
+        check(dropSame.getChanged(), "TOC 同父级越过目标重排应变化");
+        eq(dropSame.getRoots()[0].getTitle(), "B", "TOC 同父级拖到前一个节点上后 B 在前");
+        eq(dropSame.getRoots()[1].getTitle(), "A", "TOC 同父级重排后 A 在后");
+        TocEditPlan dropSelf = TocKt.editTocDropOn(dropRoots, arr("1"), "1.1");
+        check(!dropSelf.getChanged(), "TOC 不能把父节点拖进自己的子节点");
+        TocEditPlan dropOnSelf = TocKt.editTocDropOn(dropRoots, arr("1"), "1");
+        check(!dropOnSelf.getChanged(), "TOC 不能拖到自身");
+
+        // 同位置重复标记都要同步改写；单行多标记与非法标记互不影响
+        String dupText = "# toc[1][A]\n# toc[2][B]\n# toc[2][B2]\n";
+        TocNode[] dupRoots = TocKt.buildTocTree(TocKt.scanToc(dupText, "dup.py"));
+        TocEditPlan dupPlan = TocKt.editTocIndent(dupRoots, arr("2"));
+        eq(TocKt.computeTocTextEdits(dupText, dupPlan.getChanges()).length, 2, "TOC 重复标记两处都改写");
+        eq(applyTocEdits(dupText, TocKt.computeTocTextEdits(dupText, dupPlan.getChanges())),
+                "# toc[1][A]\n# toc[1.1][B]\n# toc[1.1][B2]\n", "TOC 重复标记改写结果");
+        String inlineText = "x = 1  # toc[1][A] toc[2][B]\n# toc[0][bad] toc[3][C]\n";
+        TocNode[] inlineRoots = TocKt.buildTocTree(TocKt.scanToc(inlineText, "inline.py"));
+        TocEditPlan inlinePlan = TocKt.editTocMoveBefore(inlineRoots, arr("3"), "1");
+        eq(applyTocEdits(inlineText, TocKt.computeTocTextEdits(inlineText, inlinePlan.getChanges())),
+                "x = 1  # toc[2][A] toc[3][B]\n# toc[0][bad] toc[1][C]\n", "TOC 单行多标记同步改写");
+        System.out.println("OK TOC 缩进/取消缩进/拖拽排序 + 自动改序号（环形/重复/占位/单行多标记）正确");
+
         if (failures > 0) {
             System.out.println(failures + " 项断言失败");
             System.exit(1);
@@ -281,6 +393,41 @@ public final class PureSelfTest {
         }
         eq(query, expectQuery, "query（" + before + "）");
         eq(String.valueOf(relative), String.valueOf(expectRelative), "relative（" + before + "）");
+    }
+
+    private static Map<String, String> tocChangeMap(TocPathChange[] changes) {
+        Map<String, String> map = new HashMap<>();
+        for (TocPathChange c : changes) {
+            map.put(c.getOldPath(), c.getNewPath());
+        }
+        return map;
+    }
+
+    private static String applyTocEdits(String text, TocTextEdit[] edits) {
+        String[] lines = text.split("\n", -1);
+        List<List<TocTextEdit>> byLine = new ArrayList<>();
+        for (int i = 0; i < lines.length; i++) {
+            byLine.add(new ArrayList<>());
+        }
+        for (TocTextEdit e : edits) {
+            int idx = e.getLine() - 1;
+            if (idx >= 0 && idx < byLine.size()) {
+                byLine.get(idx).add(e);
+            }
+        }
+        for (int i = 0; i < lines.length; i++) {
+            List<TocTextEdit> lineEdits = byLine.get(i);
+            if (lineEdits.isEmpty()) {
+                continue;
+            }
+            lineEdits.sort(Comparator.comparingInt(TocTextEdit::getStartColumn).reversed());
+            StringBuilder sb = new StringBuilder(lines[i]);
+            for (TocTextEdit e : lineEdits) {
+                sb.replace(e.getStartColumn(), e.getEndColumn(), e.getNewText());
+            }
+            lines[i] = sb.toString();
+        }
+        return String.join("\n", lines);
     }
 
     private static void eq(Object actual, Object expect, String what) {

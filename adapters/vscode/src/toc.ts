@@ -1,12 +1,26 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { TocMarker, TocNode, buildTocTree, scanToc } from './pure';
+import {
+  TocEditPlan,
+  TocMarker,
+  TocNode,
+  buildTocTree,
+  computeTocTextEdits,
+  editTocDropOn,
+  editTocIndent,
+  editTocMoveToRoot,
+  editTocOutdent,
+  scanToc,
+} from './pure';
 
 /** 扫描时排除的目录（依赖、构建产物、IDE 缓存） */
 const EXCLUDE_GLOB =
   '**/{node_modules,.git,__pycache__,.venv,venv,dist,out,tmp,.vs,build,.gradle,.idea,.kotlin,.intellijPlatform,target,coverage,.next,.nuxt}/**';
 const MAX_FILES = 20000;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
+
+/** 树的本地拖拽 MIME（与视图 id 对应：myVscode.tocView） */
+const TOC_MIME = 'application/vnd.code.tree.myvscode.tocview';
 
 /** 树节点：core 组装出的 TocNode；uri 为扫描时记录的文件定位（占位节点没有）。 */
 export class TocItem {
@@ -17,9 +31,14 @@ export class TocItem {
 }
 
 /** 大纲跳转树：扫描工作区注释里的 `toc[1.2][节点名]` 标记，按位置号拼成树，点击跳到对应文件对应行。 */
-export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Disposable {
+export class TocProvider
+  implements vscode.TreeDataProvider<TocItem>, vscode.TreeDragAndDropController<TocItem>, vscode.Disposable
+{
   private readonly _onDidChange = new vscode.EventEmitter<TocItem | undefined | void>();
   readonly onDidChangeTreeData = this._onDidChange.event;
+
+  readonly dragMimeTypes = [TOC_MIME];
+  readonly dropMimeTypes = [TOC_MIME];
 
   /** null 表示尚未扫描（或刷新后待重扫） */
   private treeRoots: TocNode[] | null = null;
@@ -27,11 +46,24 @@ export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Dis
   /** 上次扫描命中的文件 URI（用于判断编辑某个文档是否值得重扫） */
   private hitUris = new Set<string>();
   private scanning: Promise<void> | null = null;
+  private view: vscode.TreeView<TocItem> | undefined;
+  /** 正在通过 WorkspaceEdit 改写 toc 标记，期间忽略自己触发的文档变更事件 */
+  private applying = false;
+  /** 结构编辑期间如果恰好有自动刷新请求，先记下，操作完成后再补一次扫描 */
+  private refreshPending = false;
 
   constructor(private readonly log: vscode.OutputChannel) {}
 
   dispose(): void {
     this._onDidChange.dispose();
+  }
+
+  attachView(view: vscode.TreeView<TocItem>): void {
+    this.view = view;
+  }
+
+  isApplying(): boolean {
+    return this.applying;
   }
 
   /** 编辑中的文档是否可能影响 TOC 树：当前文本含 toc[ 或上次扫描命中过该文件。 */
@@ -41,9 +73,32 @@ export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Dis
 
   /** 清空缓存并通知视图重新扫描。 */
   refresh(): void {
+    if (this.applying) {
+      this.refreshPending = true;
+      return;
+    }
     this.treeRoots = null;
     this.uris.clear();
     this._onDidChange.fire();
+  }
+
+  private flushPendingRefresh(): void {
+    if (!this.refreshPending) {
+      return;
+    }
+    this.refreshPending = false;
+    setTimeout(() => {
+      if (!this.applying) {
+        this.refresh();
+      } else {
+        this.refreshPending = true;
+      }
+    }, 300);
+  }
+
+  /** 等首次扫描完成（命令可能在扫描尚未结束时触发）。 */
+  async ready(): Promise<void> {
+    await this.ensureScanned();
   }
 
   private async ensureScanned(): Promise<void> {
@@ -150,7 +205,8 @@ export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Dis
           : vscode.TreeItemCollapsibleState.Collapsed
         : vscode.TreeItemCollapsibleState.None,
     );
-    it.id = n.path;
+    // 真实节点用「标记本身」做稳定 id：改序号后选中/展开状态尽量保持
+    it.id = n.placeholder ? `placeholder:${n.path}` : `marker:${n.file}:${n.line}:${n.title}`;
     if (n.placeholder) {
       it.description = '占位（缺少对应标记）';
       it.tooltip = `位置 [${n.path}] 没有对应的 toc[${n.path}][节点名] 标记，由子节点自动补出`;
@@ -172,7 +228,7 @@ export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Dis
     return it;
   }
 
-  /** 打开标记所在文件并定位到对应行。 */
+  /** 打开标记所在文件并定位到对应行（不抢树焦点，点击跳转后仍可继续 Tab/Shift+Tab/拖拽）。 */
   async open(file: string, line: number): Promise<void> {
     const uri = this.uris.get(file) ?? this.fallbackUri(file);
     if (!uri) {
@@ -181,7 +237,7 @@ export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Dis
     }
     try {
       const doc = await vscode.workspace.openTextDocument(uri);
-      const ed = await vscode.window.showTextDocument(doc, { preview: false });
+      const ed = await vscode.window.showTextDocument(doc, { preview: false, preserveFocus: true });
       const ln = Math.min(Math.max(0, line - 1), Math.max(0, doc.lineCount - 1));
       const pos = new vscode.Position(ln, 0);
       ed.selection = new vscode.Selection(pos, pos);
@@ -191,6 +247,167 @@ export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Dis
         `My VS Code：打开 ${file} 失败：${String((e as Error)?.message ?? e)}`,
       );
     }
+  }
+
+  // —— 编辑：缩进 / 取消缩进 / 拖拽排序，自动改写所有受影响的 toc 序号 ——
+
+  async editSelected(kind: 'indent' | 'outdent', arg?: unknown, selectedArg?: unknown): Promise<void> {
+    await this.ready();
+    const roots = this.treeRoots ?? [];
+    const selected = this.resolveSelectedPaths(arg, selectedArg);
+    if (!selected.length) {
+      vscode.window.setStatusBarMessage('My VS Code：请先选择要操作的 TOC 节点', 2500);
+      return;
+    }
+    const plan = kind === 'indent' ? editTocIndent(roots, selected) : editTocOutdent(roots, selected);
+    await this.applyPlan(plan, selected);
+  }
+
+  handleDrag(source: readonly TocItem[], dataTransfer: vscode.DataTransfer): void {
+    if (!source.length) {
+      return;
+    }
+    dataTransfer.set(TOC_MIME, new vscode.DataTransferItem(source.map((s) => s.node.path)));
+  }
+
+  async handleDrop(target: TocItem | undefined, dataTransfer: vscode.DataTransfer): Promise<void> {
+    const item = dataTransfer.get(TOC_MIME);
+    const raw = item?.value;
+    let paths: string[] = [];
+    if (Array.isArray(raw)) {
+      paths = raw.filter((x): x is string => typeof x === 'string');
+    } else if (typeof raw === 'string') {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          paths = parsed.filter((x): x is string => typeof x === 'string');
+        }
+      } catch {
+        // 非本扩展拖拽的数据，忽略
+      }
+    }
+    if (!paths.length) {
+      return;
+    }
+    await this.ready();
+    const roots = this.treeRoots ?? [];
+    const plan = target ? editTocDropOn(roots, paths, target.node.path) : editTocMoveToRoot(roots, paths);
+    await this.applyPlan(plan, paths);
+  }
+
+  private resolveSelectedPaths(arg: unknown, selectedArg: unknown): string[] {
+    const isItem = (x: unknown): x is TocItem => x instanceof TocItem;
+    let items: TocItem[] = [];
+    if (Array.isArray(selectedArg)) {
+      items = selectedArg.filter(isItem);
+    }
+    if (!items.length && this.view?.selection?.length) {
+      items = [...this.view.selection].filter(isItem);
+    }
+    if (!items.length && isItem(arg)) {
+      items = [arg];
+    }
+    if (isItem(arg) && items.length > 1 && !items.some((x) => x.node.path === arg.node.path)) {
+      items = [arg];
+    }
+    return [...new Set(items.map((x) => x.node.path))];
+  }
+
+  /** 应用 core 生成的结构调整计划：按旧→新序号映射改写标记文本，再更新树并保持选中。 */
+  private async applyPlan(plan: TocEditPlan, selectedOldPaths: string[]): Promise<void> {
+    if (!plan.changed) {
+      if (plan.message) {
+        this.log.appendLine(`[TOC] ${plan.message}`);
+        vscode.window.setStatusBarMessage(`My VS Code：${plan.message}`, 2500);
+      }
+      return;
+    }
+    const openTexts = new Map<string, string>();
+    for (const doc of vscode.workspace.textDocuments) {
+      if (doc.uri.scheme === 'file') {
+        openTexts.set(doc.uri.toString(), doc.getText());
+      }
+    }
+    const urisSnapshot = new Map(this.uris);
+    const workspaceEdit = new vscode.WorkspaceEdit();
+    let editCount = 0;
+    const touched = new Set<string>();
+    this.applying = true;
+    let ok = false;
+    try {
+      for (const [rel, uri] of urisSnapshot) {
+        let text = openTexts.get(uri.toString());
+        if (text === undefined) {
+          try {
+            const bytes = await vscode.workspace.fs.readFile(uri);
+            text = Buffer.from(bytes).toString('utf8');
+          } catch {
+            continue;
+          }
+        }
+        if (!text.includes('toc[')) {
+          continue;
+        }
+        const edits = computeTocTextEdits(text, plan.changes);
+        for (const e of edits) {
+          workspaceEdit.replace(
+            uri,
+            new vscode.Range(e.line - 1, e.startColumn, e.line - 1, e.endColumn),
+            e.newText,
+          );
+          editCount++;
+          touched.add(rel);
+        }
+      }
+      if (editCount === 0) {
+        const msg = 'My VS Code：没有找到可改写的 toc 标记（请刷新后重试）';
+        this.log.appendLine(`[TOC] ${msg}`);
+        vscode.window.setStatusBarMessage(msg, 3000);
+        return;
+      }
+      ok = await vscode.workspace.applyEdit(workspaceEdit);
+    } finally {
+      this.applying = false;
+    }
+    if (!ok) {
+      void vscode.window.showErrorMessage('My VS Code：改写 TOC 标记失败');
+      this.flushPendingRefresh();
+      return;
+    }
+    const mapping = new Map<string, string>();
+    for (const c of plan.changes) {
+      mapping.set(c.oldPath, c.newPath);
+    }
+    const newSelection = selectedOldPaths
+      .map((p) => mapping.get(p))
+      .filter((x): x is string => x !== undefined);
+    this.treeRoots = plan.roots;
+    this._onDidChange.fire();
+    this.log.appendLine(
+      `[TOC] 结构已调整，改写 ${editCount} 处标记（${[...touched].join(', ')}）；新选中 [${newSelection.join(', ')}]`,
+    );
+    if (newSelection.length === 1 && this.view) {
+      const targetPath = newSelection[0];
+      setTimeout(() => {
+        const item = this.findItem(targetPath);
+        if (item) {
+          void this.view?.reveal(item, { select: true, focus: false });
+        }
+      }, 80);
+    }
+    this.flushPendingRefresh();
+  }
+
+  private findItem(targetPath: string): TocItem | undefined {
+    const stack = [...(this.treeRoots ?? [])];
+    while (stack.length) {
+      const n = stack.pop() as TocNode;
+      if (n.path === targetPath) {
+        return new TocItem(n, n.file ? this.uris.get(n.file) : undefined);
+      }
+      stack.push(...n.children);
+    }
+    return undefined;
   }
 
   /** 扫描缓存之后文件被改名/移动时兜底：按工作区文件夹逐个拼路径。 */
