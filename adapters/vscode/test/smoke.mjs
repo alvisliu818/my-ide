@@ -206,6 +206,11 @@ assert.equal(tocRoots[2].line, 0);
 assert.equal(tocRoots[2].children.length, 1);
 assert.equal(tocRoots[2].children[0].title, '缺父节点');
 assert.equal(tocRoots[2].children[0].line, 6);
+// 同一批标记重复传入（重复收录同一文件）不应误报位置重复
+const tocDedup = core.buildTocTree([...tocMarkers, ...tocMarkers]);
+assert.equal(tocDedup.length, 3);
+assert.equal(tocDedup[0].duplicates, 0);
+assert.equal(tocDedup[1].children[0].duplicates, 1, '不同标题的同位置仍算重复');
 console.log('✓ TOC 标记解析 + 大纲树组装（数字排序/占位/重复）正确');
 
 console.log('全部冒烟测试通过');

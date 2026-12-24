@@ -240,6 +240,14 @@ public final class PureSelfTest {
         eq(t3.getChildren().length, 1, "toc 占位节点子节点数");
         eq(t3.getChildren()[0].getTitle(), "缺父节点", "toc 3.2 标题");
         eq(t3.getChildren()[0].getLine(), 6, "toc 3.2 行号");
+        // 同一批标记重复传入（重复收录同一文件）不应误报位置重复
+        TocMarker[] tocDoubled = new TocMarker[tocMarkers.length * 2];
+        System.arraycopy(tocMarkers, 0, tocDoubled, 0, tocMarkers.length);
+        System.arraycopy(tocMarkers, 0, tocDoubled, tocMarkers.length, tocMarkers.length);
+        TocNode[] tocDedupRoots = TocKt.buildTocTree(tocDoubled);
+        eq(tocDedupRoots.length, 3, "toc 重复收录后顶层节点数不变");
+        eq(tocDedupRoots[0].getDuplicates(), 0, "toc 完全相同标记去重后不报重复");
+        eq(tocDedupRoots[1].getChildren()[0].getDuplicates(), 1, "toc 不同标题的同位置仍报重复");
         System.out.println("OK TOC 标记解析 + 大纲树组装（数字排序/占位/重复）正确");
 
         if (failures > 0) {

@@ -58,9 +58,11 @@ import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -161,19 +163,43 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             return;
         }
         final int seq = ++scanSeq;
+        final String basePath = project.getBasePath();
         ProgressManager.getInstance().run(new Task.Backgroundable(project, "My Pycharm：扫描 TOC 标记", true) {
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 indicator.setIndeterminate(true);
                 indicator.setText("枚举项目文件…");
+                // 多模块项目的内容根可能互相嵌套（如项目根 + 子模块根），按路径长度取并集：
+                // 被其他根包含的根直接跳过，避免同一文件被扫描多次、被误判成「位置重复」
+                List<VirtualFile> scanRoots = ApplicationManager.getApplication().runReadAction(
+                        (Computable<List<VirtualFile>>) () -> {
+                            List<VirtualFile> all = new ArrayList<>(
+                                    Arrays.asList(ProjectRootManager.getInstance(project).getContentRoots()));
+                            all.sort(Comparator.comparingInt((VirtualFile f) -> f.getPath().length()));
+                            List<VirtualFile> kept = new ArrayList<>();
+                            List<String> keptPaths = new ArrayList<>();
+                            for (VirtualFile r : all) {
+                                String p = r.getPath().toLowerCase(Locale.ROOT);
+                                boolean nested = false;
+                                for (String k : keptPaths) {
+                                    if (p.equals(k) || p.startsWith(k + "/")) {
+                                        nested = true;
+                                        break;
+                                    }
+                                }
+                                if (!nested) {
+                                    keptPaths.add(p);
+                                    kept.add(r);
+                                }
+                            }
+                            return kept;
+                        });
+                Set<String> seenFiles = new HashSet<>();
                 List<FileEntry> files = new ArrayList<>();
-                VirtualFile[] roots = ApplicationManager.getApplication().runReadAction(
-                        (Computable<VirtualFile[]>) () -> ProjectRootManager.getInstance(project).getContentRoots());
-                VirtualFile singleRoot = roots.length == 1 ? roots[0] : null;
                 ApplicationManager.getApplication().runReadAction(() -> {
-                    for (VirtualFile r : roots) {
+                    for (VirtualFile r : scanRoots) {
                         if (r.isValid()) {
-                            collectFiles(r, files, singleRoot);
+                            collectFiles(r, files, basePath, seenFiles);
                         }
                     }
                 });
@@ -232,18 +258,20 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         return tn;
     }
 
-    /** 文件 + 相对内容根的路径（都在读锁里一次算好，后台线程只读字符串）。 */
+    /** 文件 + 相对项目基目录的路径（都在读锁里一次算好，后台线程只读字符串）。 */
     private record FileEntry(VirtualFile file, String rel) {
     }
 
-    private static void collectFiles(VirtualFile dir, List<FileEntry> out, @Nullable VirtualFile root) {
+    private static void collectFiles(VirtualFile dir, List<FileEntry> out, @Nullable String basePath,
+                                     Set<String> seenFiles) {
         for (VirtualFile child : dir.getChildren()) {
             if (child.isDirectory()) {
                 if (!child.is(VFileProperty.SYMLINK) && !EXCLUDED_DIRS.contains(child.getName())) {
-                    collectFiles(child, out, root);
+                    collectFiles(child, out, basePath, seenFiles);
                 }
-            } else if (child.isValid() && !child.getFileType().isBinary() && child.getLength() <= MAX_FILE_BYTES) {
-                out.add(new FileEntry(child, relPathOf(child, root)));
+            } else if (child.isValid() && !child.getFileType().isBinary() && child.getLength() <= MAX_FILE_BYTES
+                    && seenFiles.add(child.getPath())) {
+                out.add(new FileEntry(child, relPathOf(child, basePath)));
             }
         }
     }
@@ -266,14 +294,18 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         });
     }
 
-    private static String relPathOf(VirtualFile vf, @Nullable VirtualFile root) {
-        if (root != null) {
-            String rel = VfsUtilCore.getRelativePath(vf, root, '/');
-            if (rel != null) {
-                return rel;
+    private static String relPathOf(VirtualFile vf, @Nullable String basePath) {
+        String path = vf.getPath();
+        if (basePath != null && !basePath.isEmpty()) {
+            String bp = basePath.replace('\\', '/');
+            if (!bp.endsWith("/")) {
+                bp = bp + "/";
+            }
+            if (path.regionMatches(true, 0, bp, 0, bp.length())) {
+                return path.substring(bp.length());
             }
         }
-        return vf.getPath().replace('\\', '/');
+        return path;
     }
 
     private void openNode(TocTreeNode tn) {

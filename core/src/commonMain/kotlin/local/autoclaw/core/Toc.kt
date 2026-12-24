@@ -117,9 +117,16 @@ private fun parentPathOf(segments: IntArray): String =
 fun buildTocTree(markers: Array<TocMarker>): Array<TocNode> {
     // key = 规范化路径（"01.2" → "1.2"）
     val grouped = LinkedHashMap<String, Pair<IntArray, MutableList<TocMarker>>>()
+    // 完全相同的标记（位置、节点名、文件、行号都一样）只保留一条：
+    // 防止调用方重复收录同一文件时被误判成「位置重复」
+    val seen = HashSet<String>()
     for (m in markers) {
         val segs = parseTocPath(m.path) ?: continue
         val key = segs.joinToString(".")
+        val markerKey = "$key\u0000${m.title}\u0000${m.file}\u0000${m.line}"
+        if (!seen.add(markerKey)) {
+            continue
+        }
         val g = grouped.getOrPut(key) { segs to mutableListOf() }
         g.second.add(m)
     }
