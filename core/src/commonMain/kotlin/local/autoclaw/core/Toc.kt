@@ -33,6 +33,56 @@ data class TocNode(
 /** 行内 toc 标记：`toc[1.2][节点名]`（节点名不含方括号与换行）。 */
 private val TOC_MARKER = Regex("""toc\[(\d+(?:\.\d+)*)\]\[([^\[\]\r\n]+)\]""")
 
+/**
+ * 这些文件类型是文档/标记语言，里面的代码块（如 HTML 里嵌入的 Python 源码片段）
+ * 可能原样包含 `toc[...]` 文本，但并不是注释。对它们只认 `<!-- ... -->` 注释里的标记，
+ * 避免与真正的源码注释重复而误报「位置重复」。
+ */
+private val HTML_COMMENT_ONLY_EXTENSIONS = setOf(
+    "html", "htm", "xhtml", "xml", "svg",
+    "md", "markdown", "mdx", "rst", "txt",
+)
+
+private fun onlyHtmlCommentMarkers(file: String): Boolean {
+    val name = file.substringAfterLast('/').substringAfterLast('\\')
+    val dot = name.lastIndexOf('.')
+    if (dot <= 0 || dot == name.length - 1) {
+        return false
+    }
+    return name.substring(dot + 1).lowercase() in HTML_COMMENT_ONLY_EXTENSIONS
+}
+
+/**
+ * 把 HTML 注释 `<!-- ... -->` 之外的所有非换行字符替换成空格（保持文本长度与行号不变），
+ * 得到只供 toc 标记匹配使用的等长文本；后续算出的行号/列号与原文本完全一致。
+ */
+private fun maskHtmlComments(text: String): String {
+    val masked = StringBuilder(text.length)
+    var i = 0
+    while (i < text.length) {
+        if (text.startsWith("<!--", i)) {
+            masked.append("    ")
+            i += 4
+            val close = text.indexOf("-->", i)
+            val end = if (close < 0) text.length else close
+            masked.append(text, i, end)
+            i = end
+            if (close >= 0) {
+                masked.append("   ")
+                i += 3
+            }
+        } else {
+            val c = text[i]
+            masked.append(if (c == '\n' || c == '\r') c else ' ')
+            i++
+        }
+    }
+    return masked.toString()
+}
+
+private fun markerSearchText(text: String, file: String?): String =
+    if (file != null && onlyHtmlCommentMarkers(file)) maskHtmlComments(text) else text
+
 /** 解析位置路径为数字段；任一段非正整数（含 0）或格式不对返回 null。 */
 internal fun parseTocPath(path: String): IntArray? {
     if (path.isEmpty()) {
@@ -68,7 +118,9 @@ internal fun compareTocSegments(a: IntArray, b: IntArray): Int {
 @JsExport
 fun scanToc(text: String, file: String): Array<TocMarker> {
     val out = mutableListOf<TocMarker>()
-    val lines = text.split("\n")
+    // 文档/标记语言文件里只匹配 `<!-- -->` 注释内的标记，忽略 <pre> 等位置的源码片段
+    val searchable = markerSearchText(text, file)
+    val lines = searchable.split("\n")
     for ((index, raw) in lines.withIndex()) {
         if (!raw.contains("toc[")) {
             continue
@@ -582,7 +634,22 @@ fun editTocDropOn(roots: Array<TocNode>, selected: Array<String>, targetPath: St
  * 一次性匹配原始文本（不做顺序字符串替换），因此交换序号等环形映射也不会互相覆盖。
  */
 @JsExport
-fun computeTocTextEdits(text: String, changes: Array<TocPathChange>): Array<TocTextEdit> {
+fun computeTocTextEdits(text: String, changes: Array<TocPathChange>): Array<TocTextEdit> =
+    computeTocTextEditsInternal(text, changes, null)
+
+/** 按文件类型过滤后计算文本改写（文档/标记语言只改写 HTML 注释内的标记，行列号与原文本一致）。 */
+@JsExport
+fun computeTocTextEditsForFile(
+    text: String,
+    file: String,
+    changes: Array<TocPathChange>,
+): Array<TocTextEdit> = computeTocTextEditsInternal(text, changes, file)
+
+private fun computeTocTextEditsInternal(
+    text: String,
+    changes: Array<TocPathChange>,
+    file: String?,
+): Array<TocTextEdit> {
     if (changes.isEmpty()) {
         return emptyArray()
     }
@@ -591,7 +658,8 @@ fun computeTocTextEdits(text: String, changes: Array<TocPathChange>): Array<TocT
         map[c.oldPath] = c.newPath
     }
     val out = ArrayList<TocTextEdit>()
-    val lines = text.split("\n")
+    val searchable = markerSearchText(text, file)
+    val lines = searchable.split("\n")
     for ((index, rawLine) in lines.withIndex()) {
         val line = if (rawLine.endsWith("\r")) rawLine.substring(0, rawLine.length - 1) else rawLine
         if (!line.contains("toc[")) {
