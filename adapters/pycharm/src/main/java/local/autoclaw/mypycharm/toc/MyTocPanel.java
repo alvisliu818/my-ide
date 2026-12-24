@@ -44,6 +44,7 @@ import local.autoclaw.core.TocEditPlan;
 import local.autoclaw.core.TocKt;
 import local.autoclaw.core.TocMarker;
 import local.autoclaw.core.TocNode;
+import local.autoclaw.core.TocOccurrence;
 import local.autoclaw.core.TocPathChange;
 import local.autoclaw.core.TocTextEdit;
 import local.autoclaw.mypycharm.MyUi;
@@ -138,7 +139,15 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
                     return;
                 }
                 TreePath path = tree.getPathForLocation(e.getX(), e.getY());
-                if (path == null || !(path.getLastPathComponent() instanceof TocTreeNode tn)) {
+                if (path == null) {
+                    return;
+                }
+                Object last = path.getLastPathComponent();
+                if (last instanceof TocOccurrenceNode occurrenceNode) {
+                    openOccurrence(occurrenceNode, e.getClickCount() >= 2);
+                    return;
+                }
+                if (!(last instanceof TocTreeNode tn)) {
                     return;
                 }
                 // 点在展开/折叠箭头上时不跳转，交给 JTree 自己处理
@@ -167,7 +176,12 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
                     TreePath[] paths = tree.getSelectionPaths();
                     if (paths != null) {
                         for (TreePath path : paths) {
-                            if (path.getLastPathComponent() instanceof TocTreeNode tn
+                            Object last = path.getLastPathComponent();
+                            if (last instanceof TocOccurrenceNode occurrenceNode) {
+                                openOccurrence(occurrenceNode, true);
+                                break;
+                            }
+                            if (last instanceof TocTreeNode tn
                                     && tn.node != null && !tn.node.getPlaceholder()) {
                                 openNode(tn, true);
                                 break;
@@ -350,6 +364,8 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             }
             initialized = true;
         }
+        // 位置重复的节点自动展开，把每一处「同位置」标记都展示出来
+        collectDuplicatePaths(treeRoots, expanded);
         // 选中节点的所有祖先路径都展开，保证选中项可见
         for (String p : desiredSelection) {
             int dot = p.indexOf('.');
@@ -381,10 +397,37 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
 
     private static DefaultMutableTreeNode buildNode(TocNode n, Map<String, VirtualFile> fileMap) {
         TocTreeNode tn = new TocTreeNode(n, n.getFile() != null ? fileMap.get(n.getFile()) : null);
+        // 位置重复时把其余几处标记作为可点击的「同位置」子项展示（第一条就是主节点本身）
+        TocOccurrence[] occurrences = n.getOccurrences();
+        if (occurrences != null) {
+            for (int i = 1; i < occurrences.length; i++) {
+                TocOccurrence occ = occurrences[i];
+                tn.add(new TocOccurrenceNode(n.getPath(), occ, fileMap.get(occ.getFile())));
+            }
+        }
         for (TocNode child : n.getChildren()) {
             tn.add(buildNode(child, fileMap));
         }
         return tn;
+    }
+
+    private static void collectDuplicatePaths(TocNode[] nodes, Set<String> out) {
+        for (TocNode n : nodes) {
+            if (n.getDuplicates() > 0) {
+                out.add(n.getPath());
+            }
+            collectDuplicatePaths(n.getChildren(), out);
+        }
+    }
+
+    @Nullable
+    private static TocTreeNode firstTocChildFrom(DefaultMutableTreeNode parent, int from) {
+        for (int i = Math.max(0, from); i < parent.getChildCount(); i++) {
+            if (parent.getChildAt(i) instanceof TocTreeNode tn) {
+                return tn;
+            }
+        }
+        return null;
     }
 
     @Nullable
@@ -490,6 +533,20 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
                 new OpenFileDescriptor(project, vf, line, 0), focusEditor);
         LOG.info("[my-pycharm] [TOC] 跳转 " + n.getFile() + ":" + n.getLine()
                 + " [" + n.getPath() + "] " + n.getTitle() + (focusEditor ? "（聚焦编辑器）" : ""));
+    }
+
+    private void openOccurrence(TocOccurrenceNode on, boolean focusEditor) {
+        TocOccurrence occ = on.occurrence;
+        VirtualFile vf = on.file;
+        if (vf == null || !vf.isValid()) {
+            MyUi.info(project, "My Pycharm：找不到 TOC 标记所在文件 " + occ.getFile());
+            return;
+        }
+        int line = Math.max(0, occ.getLine() - 1);
+        FileEditorManager.getInstance(project).openTextEditor(
+                new OpenFileDescriptor(project, vf, line, 0), focusEditor);
+        LOG.info("[my-pycharm] [TOC] 跳转同位置 " + occ.getFile() + ":" + occ.getLine()
+                + " [" + on.path + "] " + occ.getTitle() + (focusEditor ? "（聚焦编辑器）" : ""));
     }
 
     // —— 树结构编辑：缩进 / 取消缩进 / 拖拽排序，自动改写标记序号 ——
@@ -646,6 +703,24 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         }
     }
 
+    /** 「同位置」重复项：只用于展示和点击跳转，不进入 currentRoots / 结构编辑。 */
+    static final class TocOccurrenceNode extends DefaultMutableTreeNode {
+        final String path;
+        final TocOccurrence occurrence;
+        final VirtualFile file;
+
+        TocOccurrenceNode(String path, TocOccurrence occurrence, @Nullable VirtualFile file) {
+            this.path = path;
+            this.occurrence = occurrence;
+            this.file = file;
+        }
+
+        @Override
+        public String toString() {
+            return occurrence != null ? occurrence.getTitle() : "";
+        }
+    }
+
     /** 树内拖拽：拖的是选中节点的位置号列表（配合 DropMode.ON_OR_INSERT：行间插入=同级排序，拖到节点上=成为其子节点）。 */
     private final class TocTransferHandler extends TransferHandler {
         @Override
@@ -740,11 +815,13 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
                     if (childIndex >= parent.getChildCount()) {
                         plan = TocKt.editTocMoveInto(currentRoots, paths, parent.node.getPath());
                     } else {
-                        Object child = parent.getChildAt(childIndex);
-                        if (!(child instanceof TocTreeNode target)) {
-                            return false;
+                        // 跳过排在前面的「同位置」展示子项，找到真正的 TOC 子节点
+                        TocTreeNode target = firstTocChildFrom(parent, childIndex);
+                        if (target == null) {
+                            plan = TocKt.editTocMoveInto(currentRoots, paths, parent.node.getPath());
+                        } else {
+                            plan = TocKt.editTocMoveBefore(currentRoots, paths, target.node.getPath());
                         }
-                        plan = TocKt.editTocMoveBefore(currentRoots, paths, target.node.getPath());
                     }
                 }
             } else if (path == null || path.getLastPathComponent() == root) {
@@ -822,6 +899,15 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         @Override
         public void customizeCellRenderer(@NotNull JTree tree, Object value, boolean selected,
                                           boolean expanded, boolean leaf, int row, boolean hasFocus) {
+            if (value instanceof TocOccurrenceNode on) {
+                TocOccurrence occ = on.occurrence;
+                append(on.path + " " + occ.getTitle(), SimpleTextAttributes.GRAYED_ATTRIBUTES);
+                append("  " + occ.getFile() + ":" + occ.getLine() + "  同位置",
+                        SimpleTextAttributes.GRAYED_ATTRIBUTES);
+                setToolTipText("位置 [" + on.path + "] 的同位置重复标记 — "
+                        + occ.getTitle() + " — " + occ.getFile() + ":" + occ.getLine());
+                return;
+            }
             if (!(value instanceof TocTreeNode tn) || tn.node == null) {
                 return;
             }

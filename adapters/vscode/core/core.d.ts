@@ -109,6 +109,13 @@ export interface TocMarker {
   line: number;
 }
 
+export interface TocOccurrence {
+  title: string;
+  file: string;
+  /** 1-based 行号 */
+  line: number;
+}
+
 export interface TocNode {
   path: string;
   title: string;
@@ -119,6 +126,8 @@ export interface TocNode {
   placeholder: boolean;
   /** 同一位置号的重复标记数 */
   duplicates: number;
+  /** 该位置号的全部标记（按 file、line 排序，第一条即主节点；占位节点为空） */
+  occurrences: TocOccurrence[];
   children: TocNode[];
 }
 

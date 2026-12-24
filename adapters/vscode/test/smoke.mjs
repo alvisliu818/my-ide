@@ -198,6 +198,12 @@ assert.equal(tocRoots[1].path, '2');
 assert.equal(tocRoots[1].children.length, 1);
 assert.equal(tocRoots[1].children[0].path, '2.1');
 assert.equal(tocRoots[1].children[0].duplicates, 1);
+assert.equal(tocRoots[1].children[0].occurrences.length, 2, '重复位置保留全部标记用于展示');
+assert.deepEqual(
+  tocRoots[1].children[0].occurrences.map((o) => `${o.title}@${o.file}:${o.line}`),
+  ['启动失败@docs/demo.py:5', '重复的启动失败@docs/demo.py:5'],
+);
+assert.equal(tocRoots[0].occurrences.length, 1, '唯一位置只有一条 occurrence');
 assert.equal(tocRoots[2].path, '3');
 assert.equal(tocRoots[2].placeholder, true);
 assert.equal(tocRoots[2].title, '未命名');
@@ -206,6 +212,7 @@ assert.equal(tocRoots[2].line, 0);
 assert.equal(tocRoots[2].children.length, 1);
 assert.equal(tocRoots[2].children[0].title, '缺父节点');
 assert.equal(tocRoots[2].children[0].line, 6);
+assert.equal(tocRoots[2].occurrences.length, 0, '占位节点没有 occurrence');
 // 同一批标记重复传入（重复收录同一文件）不应误报位置重复
 const tocDedup = core.buildTocTree([...tocMarkers, ...tocMarkers]);
 assert.equal(tocDedup.length, 3);
@@ -324,6 +331,11 @@ assert.equal(core.editTocDropOn(dropRoots, ['1'], '1').changed, false);
 const dupText = '# toc[1][A]\n# toc[2][B]\n# toc[2][B2]\n';
 const dupRoots = core.buildTocTree(core.scanToc(dupText, 'dup.py'));
 const dupPlan = core.editTocIndent(dupRoots, ['2']);
+assert.deepEqual(
+  dupPlan.roots[0].children[0].occurrences.map((o) => o.title),
+  ['B', 'B2'],
+  '结构调整后重复位置的全部标记仍保留',
+);
 const dupEdits = core.computeTocTextEdits(dupText, dupPlan.changes);
 assert.equal(dupEdits.length, 2);
 assert.equal(applyTocEdits(dupText, dupEdits), '# toc[1][A]\n# toc[1.1][B]\n# toc[1.1][B2]\n');

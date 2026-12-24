@@ -238,6 +238,12 @@ public final class PureSelfTest {
         eq(t2.getChildren().length, 1, "toc 2 的子节点数");
         eq(t2.getChildren()[0].getPath(), "2.1", "toc 2.1");
         eq(t2.getChildren()[0].getDuplicates(), 1, "toc 位置重复计数");
+        eq(t2.getChildren()[0].getOccurrences().length, 2, "toc 重复位置保留全部标记用于展示");
+        eq(t2.getChildren()[0].getOccurrences()[0].getTitle(), "启动失败", "toc 重复位置第一条节点名");
+        eq(t2.getChildren()[0].getOccurrences()[1].getTitle(), "重复的启动失败", "toc 重复位置第二条节点名");
+        eq(t2.getChildren()[0].getOccurrences()[1].getFile(), "docs/demo.py", "toc 重复位置文件");
+        eq(t2.getChildren()[0].getOccurrences()[1].getLine(), 5, "toc 重复位置行号");
+        eq(t1.getOccurrences().length, 1, "toc 唯一位置只有一条 occurrence");
         TocNode t3 = tocRoots[2];
         eq(t3.getPath(), "3", "toc 顶层 3");
         check(t3.getPlaceholder(), "toc 缺父节点占位");
@@ -247,6 +253,7 @@ public final class PureSelfTest {
         eq(t3.getChildren().length, 1, "toc 占位节点子节点数");
         eq(t3.getChildren()[0].getTitle(), "缺父节点", "toc 3.2 标题");
         eq(t3.getChildren()[0].getLine(), 6, "toc 3.2 行号");
+        eq(t3.getOccurrences().length, 0, "toc 占位节点没有 occurrence");
         // 同一批标记重复传入（重复收录同一文件）不应误报位置重复
         TocMarker[] tocDoubled = new TocMarker[tocMarkers.length * 2];
         System.arraycopy(tocMarkers, 0, tocDoubled, 0, tocMarkers.length);
@@ -364,6 +371,10 @@ public final class PureSelfTest {
         String dupText = "# toc[1][A]\n# toc[2][B]\n# toc[2][B2]\n";
         TocNode[] dupRoots = TocKt.buildTocTree(TocKt.scanToc(dupText, "dup.py"));
         TocEditPlan dupPlan = TocKt.editTocIndent(dupRoots, arr("2"));
+        eq(dupPlan.getRoots()[0].getChildren()[0].getOccurrences().length, 2,
+                "TOC 结构调整后重复位置的全部标记仍保留");
+        eq(dupPlan.getRoots()[0].getChildren()[0].getOccurrences()[1].getTitle(), "B2",
+                "TOC 结构调整后 duplicate 节点名保留");
         eq(TocKt.computeTocTextEdits(dupText, dupPlan.getChanges()).length, 2, "TOC 重复标记两处都改写");
         eq(applyTocEdits(dupText, TocKt.computeTocTextEdits(dupText, dupPlan.getChanges())),
                 "# toc[1][A]\n# toc[1.1][B]\n# toc[1.1][B2]\n", "TOC 重复标记改写结果");
