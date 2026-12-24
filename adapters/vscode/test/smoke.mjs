@@ -160,4 +160,52 @@ assert.equal(core.normalizePath('E:/'), 'E:');
 assert.equal(core.normalizePath(''), null);
 console.log('✓ 提交图解析 + 路径归一化正确');
 
+// 9) TOC 大纲标记解析 + 树组装（与 PyCharm selfTest 同语义）
+const tocText =
+  '\uFEFF# toc[1][总览]\r\n' +
+  '// toc[1.2][配置说明]\r\n' +
+  '<!-- toc[1.10][第十项] -->\n' +
+  '* toc[1.9][第九项]\n' +
+  'x = 1  # toc[2][常见问题] toc[2.1][启动失败] toc[2.1][重复的启动失败]\n' +
+  '# toc[0][非法序号] toc[1.a][非法位置] toc[3][] toc[4][   ] toc[3.2][缺父节点]\n' +
+  '# 普通注释没有标记\n';
+const tocMarkers = core.scanToc(tocText, 'docs/demo.py');
+assert.equal(tocMarkers.length, 8);
+assert.equal(tocMarkers[0].path, '1');
+assert.equal(tocMarkers[0].title, '总览');
+assert.equal(tocMarkers[0].file, 'docs/demo.py');
+assert.equal(tocMarkers[0].line, 1);
+assert.equal(tocMarkers[1].path, '1.2');
+assert.equal(tocMarkers[1].line, 2);
+assert.equal(tocMarkers[2].path, '1.10');
+assert.equal(tocMarkers[3].path, '1.9');
+assert.equal(tocMarkers[4].title, '常见问题');
+assert.equal(tocMarkers[5].path, '2.1');
+assert.equal(tocMarkers[7].path, '3.2');
+
+const tocRoots = core.buildTocTree(tocMarkers);
+assert.equal(tocRoots.length, 3);
+assert.equal(tocRoots[0].path, '1');
+assert.equal(tocRoots[0].title, '总览');
+assert.equal(tocRoots[0].placeholder, false);
+assert.equal(tocRoots[0].duplicates, 0);
+assert.deepEqual(
+  tocRoots[0].children.map((n) => n.path),
+  ['1.2', '1.9', '1.10'],
+  '同层按数字大小排序（1.9 在 1.10 前）',
+);
+assert.equal(tocRoots[1].path, '2');
+assert.equal(tocRoots[1].children.length, 1);
+assert.equal(tocRoots[1].children[0].path, '2.1');
+assert.equal(tocRoots[1].children[0].duplicates, 1);
+assert.equal(tocRoots[2].path, '3');
+assert.equal(tocRoots[2].placeholder, true);
+assert.equal(tocRoots[2].title, '未命名 #3');
+assert.equal(tocRoots[2].file, null);
+assert.equal(tocRoots[2].line, 0);
+assert.equal(tocRoots[2].children.length, 1);
+assert.equal(tocRoots[2].children[0].title, '缺父节点');
+assert.equal(tocRoots[2].children[0].line, 6);
+console.log('✓ TOC 标记解析 + 大纲树组装（数字排序/占位/重复）正确');
+
 console.log('全部冒烟测试通过');

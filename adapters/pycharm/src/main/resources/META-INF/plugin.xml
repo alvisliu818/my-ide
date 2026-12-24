@@ -14,6 +14,7 @@
       <li>右键「生成同名文件」：同目录生成 <code>名字_0.ext</code>、<code>_1</code>… 序号拼接（设置里可选复制原内容，默认空文件），生成后直接打开。</li>
       <li>右键「生成同名数据文件」：同目录生成 <code>&lt;base&gt;_data.&lt;ext&gt;</code>（<code>test.py</code> → <code>test_data.py</code>）；已存在则取最小未占用序号（<code>test_data_0.py</code> → <code>test_data_1.py</code>…），创建空文件后打开。</li>
       <li>右键「按配置生成同名文件」：设置页里增删改规则（菜单文本 / 文件名后缀 / 初始内容模板 / 是否复制源内容），每条规则自动变成一个右键动作，保存后立即生效，无需重装或重启；规则为空时子菜单提供直达设置页的入口。</li>
+      <li>大纲跳转树工具窗：注释里写 <code>toc[1.2][节点名]</code>（位置号 + 显示名），扫描项目汇总成树，点击节点跳到标记所在文件对应行。</li>
     </ul>
     ]]></description>
 
@@ -36,6 +37,12 @@
         <toolWindow id="MyPycharmGraph"
                     factoryClass="local.autoclaw.mypycharm.graph.MyGraphToolWindowFactory"
                     anchor="bottom"
+                    canCloseContents="false"
+                    icon="/icons/myPycharm.svg"/>
+
+        <toolWindow id="MyPycharmToc"
+                    factoryClass="local.autoclaw.mypycharm.toc.MyTocToolWindowFactory"
+                    anchor="right"
                     canCloseContents="false"
                     icon="/icons/myPycharm.svg"/>
 

@@ -1,0 +1,29 @@
+package local.autoclaw.mypycharm.toc;
+
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.wm.ToolWindow;
+import com.intellij.openapi.wm.ToolWindowFactory;
+import com.intellij.ui.content.Content;
+import com.intellij.ui.content.ContentFactory;
+import com.intellij.ui.content.ContentManager;
+import org.jetbrains.annotations.NotNull;
+
+/** 大纲跳转树工具窗（对齐 VS Code 适配层的「大纲跳转树」树视图）。 */
+public final class MyTocToolWindowFactory implements ToolWindowFactory {
+    public static final String ID = "MyPycharmToc";
+
+    @Override
+    public void createToolWindowContent(@NotNull Project project, @NotNull ToolWindow toolWindow) {
+        MyTocPanel panel = new MyTocPanel(project, toolWindow);
+        ContentManager cm = toolWindow.getContentManager();
+        Content content = ContentFactory.getInstance().createContent(panel.getComponent(), "大纲跳转树", false);
+        cm.addContent(content);
+        Disposer.register(content, panel);
+    }
+
+    @Override
+    public boolean shouldBeAvailable(@NotNull Project project) {
+        return true;
+    }
+}

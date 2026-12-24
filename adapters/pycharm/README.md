@@ -12,6 +12,7 @@
 6. **生成同名文件** — 项目视图/编辑器右键，在同目录生成 `<base>_<序号>.<ext>`（取最小未占用序号：`test.py` → `test_0.py` → `test_1.py`…）并打开；设置里可选「复制原文件内容」，默认创建空文件。
 7. **生成同名数据文件** — 项目视图/编辑器右键，在同目录生成 `<base>_data.<ext>`（`test.py` → `test_data.py`）；已存在则取最小未占用序号（`test_data_0.py` → `test_data_1.py`…），同目录创建空文件并打开（不复制原内容）。
 8. **按配置生成同名文件（配置即 action）** — 设置页里增删改规则，每条规则自动变成右键子菜单里的一个动作；改完点 Apply/OK 立即生效，**不用改 `plugin.xml`、不用重新打包、不用重启 IDE**。详见下方「配置」段。
+9. **大纲跳转树工具窗** — 右侧「大纲跳转树」工具窗（`MyPycharmToc`）：扫描项目内容根下文本文件注释里的 `toc[1.2][节点名]` 标记（`[1.2]` = 树中位置，第一层第 1 个、第二层第 2 个；`[节点名]` = 显示名），跨文件汇总成一棵树，同层按数字大小排序（`1.9` 在 `1.10` 前）；单击节点（或选中后回车）打开标记所在文件并定位到对应行（节点右侧显示 `相对路径:行号`）。缺父节点自动补占位节点（不可点击），同一位置号重复出现以红色「位置重复 ×N」提示（点击跳到第一处）；扫描排除 `node_modules/.git/build/dist/out/.venv` 等目录与二进制/超过 2MB 的文件；保存文件或增删文件后自动防抖重扫，工具栏刷新按钮可手动刷新。
 
 ## 安装
 
@@ -82,7 +83,7 @@ $env:GRADLE_USER_HOME = 'E:\HOME\Runtime\gradle-myide'
 - **纯逻辑测试移至 core 单一实现**：`adapters/pycharm/src/main/java/.../PureSelfTest.java`（`:adapters:pycharm:selfTest`）
   与 VS Code 的 `adapters/vscode/test/smoke.mjs`（`npm test`）跑同一套语义断言；
   真实包装脚本解析、Code 根全部 gl 脚本发现、合成 status 解析、真实分离仓只读探测、
-  同名文件系列命名/序号/模板、补全上下文、提交图解析。
+  同名文件系列命名/序号/模板、补全上下文、提交图解析、TOC 标记解析与大纲树组装（数字排序/缺父节点占位/位置重复）。
 - **未逐项点验**（编译期已对 2026.3 真实 API 签名校验，但无 GUI 交互验证）：提交面板点击提交、补全弹出交互、图表双击差异、远程管理弹窗链、「下方分栏打开」的交互效果（`EditorWindow.split(JSplitPane.VERTICAL_SPLIT, ...)` 已按 2026.3 源码语义接入，分栏代码随 0.2.1 实机加载验证无异常）、「新建同名其他文件」弹框的光标落在点号后（`DialogWrapper` + `JBTextField.setCaretPosition`，纯逻辑的默认输入与序号生成已有冒烟断言覆盖）、「生成同名数据文件」右键菜单的创建/打开流程、设置页规则表格编辑与动态子菜单的实时刷新（文件名/序号/模板已有冒烟断言覆盖，`DefaultActionGroup.getChildren()` 按平台语义每次弹出重算）。如遇问题看 idea.log 里 `[my-pycharm]` 前缀日志。
 
 ## 与 VS Code 适配层的对照
@@ -98,6 +99,7 @@ $env:GRADLE_USER_HOME = 'E:\HOME\Runtime\gradle-myide'
 | checkout/push/pull/sync/publish/remotes | VCS → My Pycharm 同名动作（git CLI，120~180s 超时，通知回显） |
 | quickDiff（HEAD:g 内容 URI） | DiffProvider（HEAD 内容）+ ChangeProvider BeforeRevision 差异 |
 | 提交图表 TreeView | 提交图表工具窗（JBList 渲染，双击→文件列表→diff） |
+| 大纲跳转树 TreeView（`toc.ts`） | 大纲跳转树工具窗（`MyTocPanel`，JTree 渲染，单击/回车跳转对应文件行） |
 | `myVscode.newSameNameMd` | ProjectView/Editor 右键同名动作 |
 | —（插件独有） | 右键「新建同名其他文件」（弹框预填 `<base>.`、光标在点号后、整名可改，同名自动加序号） |
 | —（插件独有） | 右键「生成同名文件」（`_0`/`_1`… 序号拼接，可设置复制原内容，默认空文件） |

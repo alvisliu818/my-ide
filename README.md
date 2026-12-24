@@ -11,7 +11,8 @@ my-ide/
 │     ├─ Status.kt           git status --porcelain -z 解析 / 暂存-工作树-冲突分组
 │     ├─ Completion.kt       [[ 与 ./ 相对路径补全上下文判定
 │     ├─ Graph.kt            git log --graph 解析 / 相对时间
-│     └─ Naming.kt           同名文件系列命名规则 / 序号 / 模板渲染
+│     ├─ Naming.kt           同名文件系列命名规则 / 序号 / 模板渲染
+│     └─ Toc.kt              注释 toc[1.2][节点名] 标记解析 / 大纲跳转树组装
 ├─ adapters/
 │  ├─ pycharm/               IntelliJ 平台适配层（Java，VCS/UI/设置持久化）
 │  └─ vscode/                VS Code 适配层（TypeScript，SCM/补全/树视图）
@@ -24,8 +25,8 @@ my-ide/
 - `core` 同时产出 **JVM jar**（PyCharm 适配层 `implementation(project(":core"))` 直接调用）
   与 **Kotlin/JS CommonJS**（`adapters/vscode` 用 esbuild 打包进扩展）。
 - 纯逻辑只写一次；两端适配层不复制算法，只做平台接线：
-  - PyCharm：`MyReposService` / `MyChangeProvider` / `MyGraphPanel` / `MyCompletionContributor` / 同名文件 Actions；
-  - VS Code：`binding.ts` / `scm.ts` / `graph.ts` / `completion.ts` / 同名文件命令。
+  - PyCharm：`MyReposService` / `MyChangeProvider` / `MyGraphPanel` / `MyCompletionContributor` / `MyTocPanel` / 同名文件 Actions；
+  - VS Code：`binding.ts` / `scm.ts` / `graph.ts` / `completion.ts` / `toc.ts` / 同名文件命令。
 - 两端的冒烟测试跑同一套语义断言：
   - PyCharm：`:adapters:pycharm:selfTest`（Java main，直接调用 core jar）；
   - VS Code：`npm test`（Node 加载 core.js）。
@@ -48,6 +49,10 @@ my-ide/
 7. **生成同名数据文件**：`<base>_data<ext>`；已存在取最小序号（`test_data_0.py`…）。
 8. **按配置生成同名文件**：设置里维护规则（菜单文本 / 后缀 / 模板 / 复制源内容），
    每条规则即时成为一个动作，无需重装或重启。
+9. **大纲跳转树**：在注释里写 `toc[1.2][节点名]`，扫描全工作区（排除依赖/构建目录）汇总成一棵树：
+   `[1.2]` 是树中位置（第一个数字 = 第一层第几个，第二个数字 = 其下第二层第几个，同层按数字大小排序），
+   `[节点名]` 是显示名；点击节点跳转到标记所在文件对应行。缺父节点自动补占位节点（不可点击），
+   同一位置号重复出现标红提示（点击跳到排序后的第一处）；保存/增删文件自动防抖刷新，工具栏可手动刷新。
 
 ## 构建
 

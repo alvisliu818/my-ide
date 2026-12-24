@@ -1,0 +1,212 @@
+import * as vscode from 'vscode';
+import * as path from 'path';
+import { TocMarker, TocNode, buildTocTree, scanToc } from './pure';
+
+/** 扫描时排除的目录（依赖、构建产物、IDE 缓存） */
+const EXCLUDE_GLOB =
+  '**/{node_modules,.git,__pycache__,.venv,venv,dist,out,tmp,.vs,build,.gradle,.idea,.kotlin,.intellijPlatform,target,coverage,.next,.nuxt}/**';
+const MAX_FILES = 20000;
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
+
+/** 树节点：core 组装出的 TocNode；uri 为扫描时记录的文件定位（占位节点没有）。 */
+export class TocItem {
+  constructor(
+    readonly node: TocNode,
+    readonly uri?: vscode.Uri,
+  ) {}
+}
+
+/** 大纲跳转树：扫描工作区注释里的 `toc[1.2][节点名]` 标记，按位置号拼成树，点击跳到对应文件对应行。 */
+export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Disposable {
+  private readonly _onDidChange = new vscode.EventEmitter<TocItem | undefined | void>();
+  readonly onDidChangeTreeData = this._onDidChange.event;
+
+  /** null 表示尚未扫描（或刷新后待重扫） */
+  private treeRoots: TocNode[] | null = null;
+  private uris = new Map<string, vscode.Uri>();
+  private scanning: Promise<void> | null = null;
+
+  constructor(private readonly log: vscode.OutputChannel) {}
+
+  dispose(): void {
+    this._onDidChange.dispose();
+  }
+
+  /** 清空缓存并通知视图重新扫描。 */
+  refresh(): void {
+    this.treeRoots = null;
+    this.uris.clear();
+    this._onDidChange.fire();
+  }
+
+  private async ensureScanned(): Promise<void> {
+    if (this.treeRoots !== null) {
+      return;
+    }
+    if (!this.scanning) {
+      this.scanning = (async () => {
+        try {
+          await vscode.window.withProgress(
+            { location: vscode.ProgressLocation.Window, title: '扫描 TOC 标记…' },
+            () => this.scan(),
+          );
+        } finally {
+          this.scanning = null;
+        }
+      })();
+    }
+    await this.scanning;
+  }
+
+  private async scan(): Promise<void> {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (!folders.length) {
+      this.treeRoots = [];
+      return;
+    }
+    const started = Date.now();
+    let files: vscode.Uri[] = [];
+    try {
+      files = await vscode.workspace.findFiles('**/*', EXCLUDE_GLOB, MAX_FILES);
+    } catch (e) {
+      this.log.appendLine(`[TOC] 枚举文件失败: ${String((e as Error)?.message ?? e)}`);
+      this.treeRoots = [];
+      return;
+    }
+    const markers: TocMarker[] = [];
+    const uris = new Map<string, vscode.Uri>();
+    for (const uri of files) {
+      let bytes: Uint8Array;
+      try {
+        bytes = await vscode.workspace.fs.readFile(uri);
+      } catch {
+        continue;
+      }
+      if (bytes.length > MAX_FILE_BYTES || hasNulByte(bytes)) {
+        continue;
+      }
+      const text = Buffer.from(bytes).toString('utf8');
+      if (!text.includes('toc[')) {
+        continue;
+      }
+      const rel = relPathOf(uri, folders);
+      if (!rel) {
+        continue;
+      }
+      const found = scanToc(text, rel);
+      if (found.length) {
+        markers.push(...found);
+        uris.set(rel, uri);
+      }
+    }
+    this.uris = uris;
+    try {
+      this.treeRoots = buildTocTree(markers);
+    } catch (e) {
+      this.log.appendLine(`[TOC] 建树失败: ${String((e as Error)?.message ?? e)}`);
+      this.treeRoots = [];
+    }
+    this.log.appendLine(
+      `[TOC] 扫描 ${files.length} 个文件，命中 ${markers.length} 条标记，顶层节点 ${this.treeRoots.length} 个（${Date.now() - started}ms）`,
+    );
+  }
+
+  async getChildren(element?: TocItem): Promise<TocItem[]> {
+    await this.ensureScanned();
+    const nodes = element ? element.node.children : (this.treeRoots ?? []);
+    return nodes.map((n) => new TocItem(n, n.file ? this.uris.get(n.file) : undefined));
+  }
+
+  getTreeItem(el: TocItem): vscode.TreeItem {
+    const n = el.node;
+    const hasChildren = n.children.length > 0;
+    const depth = n.path.split('.').length;
+    const it = new vscode.TreeItem(
+      n.title,
+      hasChildren
+        ? depth === 1
+          ? vscode.TreeItemCollapsibleState.Expanded
+          : vscode.TreeItemCollapsibleState.Collapsed
+        : vscode.TreeItemCollapsibleState.None,
+    );
+    it.id = n.path;
+    if (n.placeholder) {
+      it.description = '占位（缺少对应标记）';
+      it.tooltip = `位置 [${n.path}] 没有对应的 toc[${n.path}][节点名] 标记，由子节点自动补出`;
+      it.iconPath = new vscode.ThemeIcon('warning');
+      it.contextValue = 'tocPlaceholder';
+      return it;
+    }
+    it.iconPath = new vscode.ThemeIcon(n.duplicates > 0 ? 'warning' : 'bookmark');
+    if (n.duplicates > 0) {
+      it.description = `${n.file}:${n.line} · 重复 ×${n.duplicates + 1}`;
+      it.tooltip = `位置 [${n.path}] 有 ${n.duplicates + 1} 处标记（点击跳到第一处）\n${n.file}:${n.line}`;
+    } else {
+      it.description = `${n.file}:${n.line}`;
+      it.tooltip = `[${n.path}] ${n.title}\n${n.file}:${n.line}`;
+    }
+    it.command = {
+      command: 'myVscode.tocOpen',
+      title: '跳转到 TOC 标记',
+      arguments: [n.file, n.line],
+    };
+    return it;
+  }
+
+  /** 打开标记所在文件并定位到对应行。 */
+  async open(file: string, line: number): Promise<void> {
+    const uri = this.uris.get(file) ?? this.fallbackUri(file);
+    if (!uri) {
+      void vscode.window.showWarningMessage(`My VS Code：找不到 TOC 标记所在文件 ${file}（请点刷新）`);
+      return;
+    }
+    try {
+      const doc = await vscode.workspace.openTextDocument(uri);
+      const ed = await vscode.window.showTextDocument(doc, { preview: false });
+      const ln = Math.min(Math.max(0, line - 1), Math.max(0, doc.lineCount - 1));
+      const pos = new vscode.Position(ln, 0);
+      ed.selection = new vscode.Selection(pos, pos);
+      ed.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+    } catch (e) {
+      void vscode.window.showErrorMessage(
+        `My VS Code：打开 ${file} 失败：${String((e as Error)?.message ?? e)}`,
+      );
+    }
+  }
+
+  /** 扫描缓存之后文件被改名/移动时兜底：按工作区文件夹逐个拼路径。 */
+  private fallbackUri(file: string): vscode.Uri | undefined {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    for (const f of folders) {
+      const parts = file.split('/');
+      const rest = folders.length > 1 && parts[0] === f.name ? parts.slice(1) : parts;
+      const uri = vscode.Uri.joinPath(f.uri, ...rest);
+      if (uri.scheme === 'file') {
+        return uri;
+      }
+    }
+    return undefined;
+  }
+}
+
+/** 相对工作区根目录的 POSIX 路径；多根工作区加 `<文件夹名>/` 前缀区分。 */
+function relPathOf(uri: vscode.Uri, folders: readonly vscode.WorkspaceFolder[]): string | undefined {
+  for (const f of folders) {
+    const rel = path.relative(f.uri.fsPath, uri.fsPath);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      const p = rel.replace(/\\/g, '/');
+      return folders.length > 1 ? `${f.name}/${p}` : p;
+    }
+  }
+  return undefined;
+}
+
+function hasNulByte(bytes: Uint8Array): boolean {
+  const n = Math.min(bytes.length, 8192);
+  for (let i = 0; i < n; i++) {
+    if (bytes[i] === 0) {
+      return true;
+    }
+  }
+  return false;
+}
