@@ -24,12 +24,19 @@ export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Dis
   /** null 表示尚未扫描（或刷新后待重扫） */
   private treeRoots: TocNode[] | null = null;
   private uris = new Map<string, vscode.Uri>();
+  /** 上次扫描命中的文件 URI（用于判断编辑某个文档是否值得重扫） */
+  private hitUris = new Set<string>();
   private scanning: Promise<void> | null = null;
 
   constructor(private readonly log: vscode.OutputChannel) {}
 
   dispose(): void {
     this._onDidChange.dispose();
+  }
+
+  /** 编辑中的文档是否可能影响 TOC 树：当前文本含 toc[ 或上次扫描命中过该文件。 */
+  isRelevantDocument(doc: vscode.TextDocument): boolean {
+    return this.hitUris.has(doc.uri.toString()) || doc.getText().includes('toc[');
   }
 
   /** 清空缓存并通知视图重新扫描。 */
@@ -75,18 +82,29 @@ export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Dis
     }
     const markers: TocMarker[] = [];
     const uris = new Map<string, vscode.Uri>();
+    const hitUris = new Set<string>();
+    // 打开的文档直接用内存里的文本（未保存的编辑也能立刻反映到树上）
+    const openTexts = new Map<string, string>();
+    for (const doc of vscode.workspace.textDocuments) {
+      if (doc.uri.scheme === 'file') {
+        openTexts.set(doc.uri.toString(), doc.getText());
+      }
+    }
     for (const uri of files) {
-      let bytes: Uint8Array;
-      try {
-        bytes = await vscode.workspace.fs.readFile(uri);
-      } catch {
-        continue;
+      let text: string | undefined = openTexts.get(uri.toString());
+      if (text === undefined) {
+        let bytes: Uint8Array;
+        try {
+          bytes = await vscode.workspace.fs.readFile(uri);
+        } catch {
+          continue;
+        }
+        if (bytes.length > MAX_FILE_BYTES || hasNulByte(bytes)) {
+          continue;
+        }
+        text = Buffer.from(bytes).toString('utf8');
       }
-      if (bytes.length > MAX_FILE_BYTES || hasNulByte(bytes)) {
-        continue;
-      }
-      const text = Buffer.from(bytes).toString('utf8');
-      if (!text.includes('toc[')) {
+      if (text.length > MAX_FILE_BYTES || !text.includes('toc[')) {
         continue;
       }
       const rel = relPathOf(uri, folders);
@@ -97,9 +115,11 @@ export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Dis
       if (found.length) {
         markers.push(...found);
         uris.set(rel, uri);
+        hitUris.add(uri.toString());
       }
     }
     this.uris = uris;
+    this.hitUris = hitUris;
     try {
       this.treeRoots = buildTocTree(markers);
     } catch (e) {
@@ -121,8 +141,9 @@ export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Dis
     const n = el.node;
     const hasChildren = n.children.length > 0;
     const depth = n.path.split('.').length;
+    // 节点名前面显式显示位置序号，如「1.2 配置说明」
     const it = new vscode.TreeItem(
-      n.title,
+      `${n.path} ${n.title}`,
       hasChildren
         ? depth === 1
           ? vscode.TreeItemCollapsibleState.Expanded
@@ -133,11 +154,9 @@ export class TocProvider implements vscode.TreeDataProvider<TocItem>, vscode.Dis
     if (n.placeholder) {
       it.description = '占位（缺少对应标记）';
       it.tooltip = `位置 [${n.path}] 没有对应的 toc[${n.path}][节点名] 标记，由子节点自动补出`;
-      it.iconPath = new vscode.ThemeIcon('warning');
       it.contextValue = 'tocPlaceholder';
       return it;
     }
-    it.iconPath = new vscode.ThemeIcon(n.duplicates > 0 ? 'warning' : 'bookmark');
     if (n.duplicates > 0) {
       it.description = `${n.file}:${n.line} · 重复 ×${n.duplicates + 1}`;
       it.tooltip = `位置 [${n.path}] 有 ${n.duplicates + 1} 处标记（点击跳到第一处）\n${n.file}:${n.line}`;

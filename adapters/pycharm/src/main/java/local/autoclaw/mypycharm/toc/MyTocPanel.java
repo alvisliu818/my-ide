@@ -2,8 +2,6 @@ package local.autoclaw.mypycharm.toc;
 
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.Disposable;
-import com.intellij.openapi.actionSystem.ActionManager;
-import com.intellij.openapi.actionSystem.ActionToolbar;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
@@ -11,6 +9,9 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.editor.EditorFactory;
+import com.intellij.openapi.editor.event.DocumentEvent;
+import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.fileEditor.FileDocumentManagerListener;
 import com.intellij.openapi.fileEditor.FileEditorManager;
@@ -34,6 +35,7 @@ import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent;
 import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.ui.ColoredTreeCellRenderer;
+import com.intellij.ui.PopupHandler;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.util.Alarm;
@@ -51,6 +53,8 @@ import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
 import java.awt.Rectangle;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -126,13 +130,28 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             }
         });
 
-        DefaultActionGroup group = new DefaultActionGroup();
-        group.add(new RefreshAction());
-        ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("MyPycharmTocToolbar", group, true);
-        toolbar.setTargetComponent(tree);
-        setToolbar(toolbar.getComponent());
+        // 不放工具栏（刷新入口在树右键菜单里）
+        DefaultActionGroup popupGroup = new DefaultActionGroup();
+        popupGroup.add(new RefreshAction());
+        PopupHandler.installPopupMenu(tree, popupGroup, "MyPycharmTocPopup");
         setContent(new JBScrollPane(tree));
 
+        // 编辑内容（含未保存）后自动刷新
+        EditorFactory.getInstance().getEventMulticaster().addDocumentListener(new DocumentListener() {
+            @Override
+            public void documentChanged(@NotNull DocumentEvent event) {
+                if (FileDocumentManager.getInstance().getFile(event.getDocument()) != null) {
+                    scheduleRefresh();
+                }
+            }
+        }, this);
+        // 工具窗重新显示时自动刷新（切回面板也能看到最新状态）
+        addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentShown(ComponentEvent e) {
+                scheduleRefresh();
+            }
+        });
         // 保存文件后刷新
         project.getMessageBus().connect(this).subscribe(FileDocumentManagerListener.TOPIC,
                 new FileDocumentManagerListener() {
@@ -404,13 +423,13 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             }
             TocNode n = tn.node;
             if (n.getPlaceholder()) {
-                append(n.getTitle(), SimpleTextAttributes.GRAYED_ATTRIBUTES);
+                // 节点名前带位置序号（如「3 未命名」）；不显示图标
+                append(n.getPath() + " " + n.getTitle(), SimpleTextAttributes.GRAYED_ATTRIBUTES);
                 append("  占位（缺少对应标记）", SimpleTextAttributes.GRAYED_ATTRIBUTES);
                 setToolTipText("位置 [" + n.getPath() + "] 没有对应的 toc[" + n.getPath() + "][节点名] 标记");
                 return;
             }
-            setIcon(AllIcons.FileTypes.Text);
-            append(n.getTitle(), SimpleTextAttributes.REGULAR_ATTRIBUTES);
+            append(n.getPath() + " " + n.getTitle(), SimpleTextAttributes.REGULAR_ATTRIBUTES);
             append("  " + n.getFile() + ":" + n.getLine(), SimpleTextAttributes.GRAYED_ATTRIBUTES);
             if (n.getDuplicates() > 0) {
                 append("  位置重复 ×" + (n.getDuplicates() + 1), SimpleTextAttributes.ERROR_ATTRIBUTES);

@@ -200,7 +200,7 @@ assert.equal(tocRoots[1].children[0].path, '2.1');
 assert.equal(tocRoots[1].children[0].duplicates, 1);
 assert.equal(tocRoots[2].path, '3');
 assert.equal(tocRoots[2].placeholder, true);
-assert.equal(tocRoots[2].title, '未命名 #3');
+assert.equal(tocRoots[2].title, '未命名');
 assert.equal(tocRoots[2].file, null);
 assert.equal(tocRoots[2].line, 0);
 assert.equal(tocRoots[2].children.length, 1);

@@ -144,13 +144,22 @@ export function activate(ctx: vscode.ExtensionContext): void {
     vscode.window.onDidChangeActiveTextEditor(() => followEditor()),
   );
 
-  // TOC 标记：保存文件 / 增删文件后防抖重扫
+  // TOC 标记：编辑 / 保存 / 增删文件后防抖重扫（未保存的编辑也能实时反映）
   const tocWatcher = vscode.workspace.createFileSystemWatcher('**/*');
   ctx.subscriptions.push(
     tocWatcher,
     tocWatcher.onDidCreate(() => refreshTocSoon()),
     tocWatcher.onDidDelete(() => refreshTocSoon()),
     vscode.workspace.onDidSaveTextDocument(() => refreshTocSoon()),
+    vscode.workspace.onDidChangeTextDocument((e) => {
+      if (
+        e.contentChanges.length > 0 &&
+        e.document.uri.scheme === 'file' &&
+        toc.isRelevantDocument(e.document)
+      ) {
+        refreshTocSoon(500);
+      }
+    }),
   );
 
   // —— 命令实参解析 ——
