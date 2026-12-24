@@ -213,4 +213,127 @@ assert.equal(tocDedup[0].duplicates, 0);
 assert.equal(tocDedup[1].children[0].duplicates, 1, '不同标题的同位置仍算重复');
 console.log('✓ TOC 标记解析 + 大纲树组装（数字排序/占位/重复）正确');
 
+// 10) TOC 树编辑：缩进 / 取消缩进 / 拖拽排序自动改序号 + 文本改写
+function tocChangeMap(changes) {
+  return Object.fromEntries(changes.map((c) => [c.oldPath, c.newPath]));
+}
+function applyTocEdits(text, edits) {
+  const lines = text.split('\n');
+  const byLine = new Map();
+  for (const e of edits) {
+    const list = byLine.get(e.line) ?? [];
+    list.push(e);
+    byLine.set(e.line, list);
+  }
+  for (const [lineNo, list] of byLine) {
+    const idx = lineNo - 1;
+    if (idx < 0 || idx >= lines.length) continue;
+    list.sort((a, b) => b.startColumn - a.startColumn);
+    const chars = lines[idx].split('');
+    for (const e of list) {
+      chars.splice(e.startColumn, e.endColumn - e.startColumn, ...e.newText.split(''));
+    }
+    lines[idx] = chars.join('');
+  }
+  return lines.join('\n');
+}
+
+const editBase = '# toc[1][总览]\n# toc[1.1][配置]\n# toc[2][常见问题]\n# toc[2.1][启动失败]\n';
+const editRoots = core.buildTocTree(core.scanToc(editBase, 'doc.py'));
+const indentPlan = core.editTocIndent(editRoots, ['2']);
+assert.equal(indentPlan.changed, true);
+assert.equal(indentPlan.roots.length, 1);
+assert.deepEqual(
+  indentPlan.roots[0].children.map((n) => n.path),
+  ['1.1', '1.2'],
+);
+assert.equal(indentPlan.roots[0].children[1].title, '常见问题');
+assert.equal(indentPlan.roots[0].children[1].children[0].path, '1.2.1');
+const indentMap = tocChangeMap(indentPlan.changes);
+assert.equal(indentMap['2'], '1.2');
+assert.equal(indentMap['2.1'], '1.2.1');
+const indentEdits = core.computeTocTextEdits(editBase, indentPlan.changes);
+assert.equal(indentEdits.length, 2);
+assert.equal(
+  applyTocEdits(editBase, indentEdits),
+  '# toc[1][总览]\n# toc[1.1][配置]\n# toc[1.2][常见问题]\n# toc[1.2.1][启动失败]\n',
+);
+const firstIndent = core.editTocIndent(editRoots, ['1']);
+assert.equal(firstIndent.changed, false);
+assert.ok(firstIndent.message.length > 0, '不能缩进时应给出提示');
+assert.equal(core.editTocOutdent(editRoots, ['1']).changed, false);
+
+// 环形编号交换：一次性匹配原文本
+const swapText = '# toc[1][A]\n# toc[2][B]\n# toc[3][C]\n';
+const swapRoots = core.buildTocTree(core.scanToc(swapText, 'swap.py'));
+const swapPlan = core.editTocMoveBefore(swapRoots, ['3'], '1');
+assert.equal(swapPlan.changed, true);
+assert.deepEqual(swapPlan.roots.map((n) => n.title), ['C', 'A', 'B']);
+const swapMap = tocChangeMap(swapPlan.changes);
+assert.equal(swapMap['1'], '2');
+assert.equal(swapMap['2'], '3');
+assert.equal(swapMap['3'], '1');
+assert.equal(
+  applyTocEdits(swapText, core.computeTocTextEdits(swapText, swapPlan.changes)),
+  '# toc[2][A]\n# toc[3][B]\n# toc[1][C]\n',
+);
+
+// 多选连续块缩进 / 取消缩进
+const blockText = '# toc[1][A]\n# toc[2][B]\n# toc[3][C]\n# toc[4][D]\n';
+const blockRoots = core.buildTocTree(core.scanToc(blockText, 'block.py'));
+const blockIndent = core.editTocIndent(blockRoots, ['2', '3']);
+assert.equal(blockIndent.changed, true);
+assert.equal(blockIndent.roots.length, 2);
+assert.deepEqual(blockIndent.roots[0].children.map((n) => n.title), ['B', 'C']);
+assert.equal(blockIndent.roots[1].path, '2');
+assert.equal(blockIndent.roots[1].title, 'D');
+const blockIndented = applyTocEdits(blockText, core.computeTocTextEdits(blockText, blockIndent.changes));
+assert.equal(blockIndented, '# toc[1][A]\n# toc[1.1][B]\n# toc[1.2][C]\n# toc[2][D]\n');
+const blockOutdent = core.editTocOutdent(blockIndent.roots, ['1.1', '1.2']);
+assert.equal(blockOutdent.changed, true);
+assert.equal(blockOutdent.roots.length, 4);
+assert.equal(
+  applyTocEdits(blockIndented, core.computeTocTextEdits(blockIndented, blockOutdent.changes)),
+  blockText,
+);
+
+// 占位父节点：子节点取消缩进后空占位被清理
+const phText = '# toc[1][A]\n# toc[3.1][C]\n';
+const phRoots = core.buildTocTree(core.scanToc(phText, 'ph.py'));
+const phOutdent = core.editTocOutdent(phRoots, ['3.1']);
+assert.equal(phOutdent.changed, true);
+assert.deepEqual(phOutdent.roots.map((n) => n.title), ['A', 'C']);
+assert.equal(phOutdent.roots[1].path, '2');
+assert.equal(applyTocEdits(phText, core.computeTocTextEdits(phText, phOutdent.changes)), '# toc[1][A]\n# toc[2][C]\n');
+
+// 拖到节点上：同父级越过目标重排；跨父级挂目标末尾；禁止自身/子节点
+const dropText = '# toc[1][A]\n# toc[1.1][A1]\n# toc[2][B]\n';
+const dropRoots = core.buildTocTree(core.scanToc(dropText, 'drop.py'));
+const dropCross = core.editTocDropOn(dropRoots, ['2'], '1.1');
+assert.equal(dropCross.changed, true);
+assert.equal(dropCross.roots.length, 1);
+assert.equal(dropCross.roots[0].children[0].children[0].path, '1.1.1');
+assert.equal(dropCross.roots[0].children[0].children[0].title, 'B');
+const dropSame = core.editTocDropOn(dropRoots, ['2'], '1');
+assert.equal(dropSame.changed, true);
+assert.deepEqual(dropSame.roots.map((n) => n.title), ['B', 'A']);
+assert.equal(core.editTocDropOn(dropRoots, ['1'], '1.1').changed, false);
+assert.equal(core.editTocDropOn(dropRoots, ['1'], '1').changed, false);
+
+// 同位置重复标记都改写；单行多标记与非法标记互不影响
+const dupText = '# toc[1][A]\n# toc[2][B]\n# toc[2][B2]\n';
+const dupRoots = core.buildTocTree(core.scanToc(dupText, 'dup.py'));
+const dupPlan = core.editTocIndent(dupRoots, ['2']);
+const dupEdits = core.computeTocTextEdits(dupText, dupPlan.changes);
+assert.equal(dupEdits.length, 2);
+assert.equal(applyTocEdits(dupText, dupEdits), '# toc[1][A]\n# toc[1.1][B]\n# toc[1.1][B2]\n');
+const inlineText = 'x = 1  # toc[1][A] toc[2][B]\n# toc[0][bad] toc[3][C]\n';
+const inlineRoots = core.buildTocTree(core.scanToc(inlineText, 'inline.py'));
+const inlinePlan = core.editTocMoveBefore(inlineRoots, ['3'], '1');
+assert.equal(
+  applyTocEdits(inlineText, core.computeTocTextEdits(inlineText, inlinePlan.changes)),
+  'x = 1  # toc[2][A] toc[3][B]\n# toc[0][bad] toc[1][C]\n',
+);
+console.log('✓ TOC 缩进/取消缩进/拖拽排序 + 自动改序号（环形/重复/占位/单行多标记）正确');
+
 console.log('全部冒烟测试通过');

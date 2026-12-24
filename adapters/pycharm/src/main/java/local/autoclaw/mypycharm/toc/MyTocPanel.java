@@ -7,6 +7,7 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.EditorFactory;
@@ -39,20 +40,29 @@ import com.intellij.ui.PopupHandler;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.util.Alarm;
+import local.autoclaw.core.TocEditPlan;
 import local.autoclaw.core.TocKt;
 import local.autoclaw.core.TocMarker;
 import local.autoclaw.core.TocNode;
+import local.autoclaw.core.TocPathChange;
+import local.autoclaw.core.TocTextEdit;
 import local.autoclaw.mypycharm.MyUi;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.DropMode;
+import javax.swing.JComponent;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
+import javax.swing.TransferHandler;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
 import java.awt.Rectangle;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.Transferable;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.KeyAdapter;
@@ -63,8 +73,10 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -72,8 +84,9 @@ import java.util.Set;
 
 /**
  * 大纲跳转树面板：扫描工作区注释里的 `toc[1.2][节点名]` 标记，按位置号组装成树
- * （对齐 VS Code 适配层的 toc.ts，解析/排序/占位逻辑都在 core 的 Toc.kt）。
- * 点击节点打开标记所在文件并定位到对应行。
+ * （对齐 VS Code 适配层的 toc.ts，解析/排序/占位/编辑逻辑都在 core 的 Toc.kt）。
+ * 点击节点打开标记所在文件并定位到对应行（单击保持树焦点与选中，双击/回车把焦点移到编辑器）。
+ * 支持多选、Tab/Shift+Tab 缩进/取消缩进、拖拽排序，并自动改写所有受影响标记的序号。
  */
 public final class MyTocPanel extends SimpleToolWindowPanel implements Disposable {
     private static final Logger LOG = Logger.getInstance(MyTocPanel.class);
@@ -84,6 +97,7 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             ".vs", "build", ".gradle", ".idea", ".kotlin", ".intellijPlatform", "target",
             "coverage", ".next", ".nuxt"));
     private static final long MAX_FILE_BYTES = 2L * 1024 * 1024;
+    private static final String TOC_DRAG_PREFIX = "my-pycharm-toc:";
 
     private final Project project;
     private final DefaultMutableTreeNode root = new DefaultMutableTreeNode();
@@ -91,6 +105,12 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
     private final JTree tree = new JTree(model);
     private final Alarm refreshAlarm = new Alarm(Alarm.ThreadToUse.SWING_THREAD, this);
     private volatile int scanSeq = 0;
+    /** 最近一次扫描/调整后的树与文件映射（只在 EDT 读用于编辑） */
+    private TocNode[] currentRoots = new TocNode[0];
+    private Map<String, VirtualFile> currentFileMap = new HashMap<>();
+    /** 结构调整后要在重建树时选中的新位置号列表 */
+    private List<String> pendingSelection;
+    private boolean initialized = false;
 
     public MyTocPanel(Project project, ToolWindow toolWindow) {
         super(true, true);
@@ -98,12 +118,23 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
 
         tree.setRootVisible(false);
         tree.setShowsRootHandles(true);
-        tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
+        tree.getSelectionModel().setSelectionMode(TreeSelectionModel.DISCONTIGUOUS_TREE_SELECTION);
+        tree.setFocusTraversalKeysEnabled(false);
         tree.setCellRenderer(new Renderer());
+        tree.setDragEnabled(true);
+        tree.setDropMode(DropMode.ON_OR_INSERT);
+        tree.setTransferHandler(new TocTransferHandler());
         tree.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
-                if (!SwingUtilities.isLeftMouseButton(e) || e.getClickCount() != 1) {
+                if (!SwingUtilities.isLeftMouseButton(e)) {
+                    return;
+                }
+                // Ctrl/Shift 点击用于多选，不跳转
+                if (e.isControlDown() || e.isShiftDown() || e.isMetaDown()) {
+                    return;
+                }
+                if (e.getClickCount() > 2) {
                     return;
                 }
                 TreePath path = tree.getPathForLocation(e.getX(), e.getY());
@@ -115,23 +146,44 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
                 if (bounds != null && tn.getChildCount() > 0 && e.getX() < bounds.x + 16) {
                     return;
                 }
-                openNode(tn);
+                // 单击跳转但不抢走树焦点（选中保持，可继续 Tab/Shift+Tab/拖拽）；双击把焦点移到编辑器
+                openNode(tn, e.getClickCount() >= 2);
             }
         });
         tree.addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
-                if (e.getKeyCode() == KeyEvent.VK_ENTER) {
-                    TreePath path = tree.getSelectionPath();
-                    if (path != null && path.getLastPathComponent() instanceof TocTreeNode tn) {
-                        openNode(tn);
+                int code = e.getKeyCode();
+                if (code == KeyEvent.VK_TAB) {
+                    e.consume();
+                    if (e.isShiftDown()) {
+                        outdentSelected();
+                    } else {
+                        indentSelected();
                     }
+                    return;
+                }
+                if (code == KeyEvent.VK_ENTER) {
+                    TreePath[] paths = tree.getSelectionPaths();
+                    if (paths != null) {
+                        for (TreePath path : paths) {
+                            if (path.getLastPathComponent() instanceof TocTreeNode tn
+                                    && tn.node != null && !tn.node.getPlaceholder()) {
+                                openNode(tn, true);
+                                break;
+                            }
+                        }
+                    }
+                    e.consume();
                 }
             }
         });
 
-        // 不放工具栏（刷新入口在树右键菜单里）
+        // 不放工具栏（刷新、缩进/取消缩进入口都在树右键菜单里；Tab/Shift+Tab 快捷键直接操作）
         DefaultActionGroup popupGroup = new DefaultActionGroup();
+        popupGroup.add(new IndentAction());
+        popupGroup.add(new OutdentAction());
+        popupGroup.addSeparator();
         popupGroup.add(new RefreshAction());
         PopupHandler.installPopupMenu(tree, popupGroup, "MyPycharmTocPopup");
         setContent(new JBScrollPane(tree));
@@ -258,14 +310,72 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
     }
 
     private void applyTree(TocNode[] treeRoots, Map<String, VirtualFile> fileMap) {
+        // 记录当前选中/展开状态（或有结构调整后的新选中位置号）
+        List<String> desiredSelection;
+        if (pendingSelection != null) {
+            desiredSelection = new ArrayList<>(pendingSelection);
+            pendingSelection = null;
+        } else {
+            desiredSelection = selectedPaths();
+        }
+        Set<String> expanded = new LinkedHashSet<>();
+        if (initialized) {
+            Enumeration<TreePath> en = tree.getExpandedDescendants(new TreePath(root));
+            if (en != null) {
+                while (en.hasMoreElements()) {
+                    TreePath tp = en.nextElement();
+                    Object last = tp.getLastPathComponent();
+                    if (last instanceof TocTreeNode tn && tn.node != null) {
+                        expanded.add(tn.node.getPath());
+                    }
+                }
+            }
+        }
+
+        currentRoots = treeRoots;
+        currentFileMap = fileMap;
         root.removeAllChildren();
         for (TocNode n : treeRoots) {
             root.add(buildNode(n, fileMap));
         }
         model.nodeStructureChanged(root);
-        // 默认展开第一层
-        for (int i = 0; i < root.getChildCount(); i++) {
-            tree.expandPath(new TreePath(new Object[]{root, root.getChildAt(i)}));
+
+        if (!initialized) {
+            // 首次扫描默认展开第一层
+            for (int i = 0; i < root.getChildCount(); i++) {
+                Object c = root.getChildAt(i);
+                if (c instanceof TocTreeNode tn && tn.node != null) {
+                    expanded.add(tn.node.getPath());
+                }
+            }
+            initialized = true;
+        }
+        // 选中节点的所有祖先路径都展开，保证选中项可见
+        for (String p : desiredSelection) {
+            int dot = p.indexOf('.');
+            while (dot > 0) {
+                expanded.add(p.substring(0, dot));
+                dot = p.indexOf('.', dot + 1);
+            }
+        }
+        for (String ep : expanded) {
+            DefaultMutableTreeNode dn = findNodeByPath(ep);
+            if (dn != null) {
+                tree.expandPath(new TreePath(dn.getPath()));
+            }
+        }
+        List<TreePath> selection = new ArrayList<>();
+        for (String p : desiredSelection) {
+            DefaultMutableTreeNode dn = findNodeByPath(p);
+            if (dn != null) {
+                selection.add(new TreePath(dn.getPath()));
+            }
+        }
+        if (!selection.isEmpty()) {
+            tree.setSelectionPaths(selection.toArray(new TreePath[0]));
+            tree.scrollPathToVisible(selection.get(0));
+        } else {
+            tree.clearSelection();
         }
     }
 
@@ -275,6 +385,44 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             tn.add(buildNode(child, fileMap));
         }
         return tn;
+    }
+
+    @Nullable
+    private DefaultMutableTreeNode findNodeByPath(String path) {
+        for (int i = 0; i < root.getChildCount(); i++) {
+            DefaultMutableTreeNode found = findNodeByPath((DefaultMutableTreeNode) root.getChildAt(i), path);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static DefaultMutableTreeNode findNodeByPath(DefaultMutableTreeNode node, String path) {
+        if (node instanceof TocTreeNode tn && tn.node != null && tn.node.getPath().equals(path)) {
+            return node;
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            DefaultMutableTreeNode found = findNodeByPath((DefaultMutableTreeNode) node.getChildAt(i), path);
+            if (found != null) {
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private List<String> selectedPaths() {
+        List<String> out = new ArrayList<>();
+        TreePath[] paths = tree.getSelectionPaths();
+        if (paths != null) {
+            for (TreePath tp : paths) {
+                if (tp.getLastPathComponent() instanceof TocTreeNode tn && tn.node != null) {
+                    out.add(tn.node.getPath());
+                }
+            }
+        }
+        return out;
     }
 
     /** 文件 + 相对项目基目录的路径（都在读锁里一次算好，后台线程只读字符串）。 */
@@ -327,7 +475,7 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         return path;
     }
 
-    private void openNode(TocTreeNode tn) {
+    private void openNode(TocTreeNode tn, boolean focusEditor) {
         TocNode n = tn.node;
         if (n == null || n.getPlaceholder()) {
             return;
@@ -338,8 +486,108 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             return;
         }
         int line = Math.max(0, n.getLine() - 1);
-        FileEditorManager.getInstance(project).openTextEditor(new OpenFileDescriptor(project, vf, line, 0), true);
-        LOG.info("[my-pycharm] [TOC] 跳转 " + n.getFile() + ":" + n.getLine() + " [" + n.getPath() + "] " + n.getTitle());
+        FileEditorManager.getInstance(project).openTextEditor(
+                new OpenFileDescriptor(project, vf, line, 0), focusEditor);
+        LOG.info("[my-pycharm] [TOC] 跳转 " + n.getFile() + ":" + n.getLine()
+                + " [" + n.getPath() + "] " + n.getTitle() + (focusEditor ? "（聚焦编辑器）" : ""));
+    }
+
+    // —— 树结构编辑：缩进 / 取消缩进 / 拖拽排序，自动改写标记序号 ——
+
+    private void indentSelected() {
+        if (project.isDisposed()) {
+            return;
+        }
+        List<String> selected = selectedPaths();
+        if (selected.isEmpty()) {
+            return;
+        }
+        TocEditPlan plan = TocKt.editTocIndent(currentRoots, selected.toArray(new String[0]));
+        applyPlan(plan, selected);
+    }
+
+    private void outdentSelected() {
+        if (project.isDisposed()) {
+            return;
+        }
+        List<String> selected = selectedPaths();
+        if (selected.isEmpty()) {
+            return;
+        }
+        TocEditPlan plan = TocKt.editTocOutdent(currentRoots, selected.toArray(new String[0]));
+        applyPlan(plan, selected);
+    }
+
+    private void applyPlan(TocEditPlan plan, List<String> selectedOldPaths) {
+        if (!plan.getChanged()) {
+            String msg = plan.getMessage();
+            if (msg != null && !msg.isEmpty()) {
+                LOG.info("[my-pycharm] [TOC] " + msg);
+                MyUi.info(project, "My Pycharm：" + msg);
+            }
+            return;
+        }
+        Map<String, String> mapping = new HashMap<>();
+        for (TocPathChange c : plan.getChanges()) {
+            mapping.put(c.getOldPath(), c.getNewPath());
+        }
+        List<String> newSelection = new ArrayList<>();
+        for (String old : selectedOldPaths) {
+            String np = mapping.get(old);
+            if (np != null) {
+                newSelection.add(np);
+            }
+        }
+        TocPathChange[] changes = plan.getChanges();
+        int[] applied = {0};
+        try {
+            WriteCommandAction.runWriteCommandAction(project, "重排 TOC 大纲", "MyPycharmToc", () -> {
+                for (VirtualFile vf : currentFileMap.values()) {
+                    if (vf == null || !vf.isValid()) {
+                        continue;
+                    }
+                    Document doc = FileDocumentManager.getInstance().getDocument(vf);
+                    if (doc == null) {
+                        continue;
+                    }
+                    TocTextEdit[] edits = TocKt.computeTocTextEdits(doc.getText(), changes);
+                    if (edits.length == 0) {
+                        continue;
+                    }
+                    TocTextEdit[] sorted = edits.clone();
+                    Arrays.sort(sorted, Comparator
+                            .comparingInt((TocTextEdit e) -> e.getLine())
+                            .thenComparingInt(e -> e.getStartColumn())
+                            .reversed());
+                    int lineCount = doc.getLineCount();
+                    for (TocTextEdit e : sorted) {
+                        int lineIdx = e.getLine() - 1;
+                        if (lineIdx < 0 || lineIdx >= lineCount) {
+                            continue;
+                        }
+                        int lineStart = doc.getLineStartOffset(lineIdx);
+                        int lineEnd = doc.getLineEndOffset(lineIdx);
+                        int start = lineStart + e.getStartColumn();
+                        int end = lineStart + e.getEndColumn();
+                        if (start < lineStart || end > lineEnd || start > end) {
+                            continue;
+                        }
+                        doc.replaceString(start, end, e.getNewText());
+                        applied[0]++;
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            LOG.error("[my-pycharm] [TOC] 改写标记失败", t);
+            MyUi.error(project, "My Pycharm：改写 TOC 标记失败：" + t.getMessage());
+            return;
+        }
+        LOG.info("[my-pycharm] [TOC] 结构调整完成，改写 " + applied[0] + " 处标记；新选中 " + newSelection);
+        // 立即用新树刷新界面并保持选中；取消可能还在进行的旧扫描，稍后再按文档内容防抖重扫
+        pendingSelection = newSelection;
+        scanSeq++;
+        applyTree(plan.getRoots(), currentFileMap);
+        scheduleRefresh(120);
     }
 
     /** 只关心文件创建/删除/移动/改名，且路径不在扫描排除目录里（避免 .git/构建产物抖动触发重扫）。 */
@@ -360,6 +608,10 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
     }
 
     private void scheduleRefresh() {
+        scheduleRefresh(800);
+    }
+
+    private void scheduleRefresh(int delayMs) {
         if (project.isDisposed() || refreshAlarm.isDisposed()) {
             return;
         }
@@ -368,7 +620,7 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             if (!project.isDisposed()) {
                 refresh();
             }
-        }, 800);
+        }, delayMs);
     }
 
     @Override
@@ -390,6 +642,157 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         @Override
         public String toString() {
             return node != null ? node.getTitle() : "";
+        }
+    }
+
+    /** 树内拖拽：拖的是选中节点的位置号列表（配合 DropMode.ON_OR_INSERT：行间插入=同级排序，拖到节点上=成为其子节点）。 */
+    private final class TocTransferHandler extends TransferHandler {
+        @Override
+        public int getSourceActions(JComponent c) {
+            return MOVE;
+        }
+
+        @Override
+        protected Transferable createTransferable(JComponent c) {
+            List<String> paths = selectedPaths();
+            if (paths.isEmpty()) {
+                return null;
+            }
+            return new StringSelection(TOC_DRAG_PREFIX + String.join("\n", paths));
+        }
+
+        @Override
+        public boolean canImport(TransferSupport support) {
+            if (!support.isDrop() || !support.isDataFlavorSupported(DataFlavor.stringFlavor)) {
+                return false;
+            }
+            try {
+                Object data = support.getTransferable().getTransferData(DataFlavor.stringFlavor);
+                if (!(data instanceof String s) || !s.startsWith(TOC_DRAG_PREFIX)) {
+                    return false;
+                }
+            } catch (Exception ex) {
+                return false;
+            }
+            Object dl = support.getDropLocation();
+            if (!(dl instanceof JTree.DropLocation jdl)) {
+                return false;
+            }
+            TreePath path = jdl.getPath();
+            if (path != null) {
+                Object last = path.getLastPathComponent();
+                if (last != root && !(last instanceof TocTreeNode)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        @Override
+        public boolean importData(TransferSupport support) {
+            if (!canImport(support)) {
+                return false;
+            }
+            List<String> selected = new ArrayList<>();
+            try {
+                Object data = support.getTransferable().getTransferData(DataFlavor.stringFlavor);
+                if (!(data instanceof String s) || !s.startsWith(TOC_DRAG_PREFIX)) {
+                    return false;
+                }
+                for (String p : s.substring(TOC_DRAG_PREFIX.length()).split("\n")) {
+                    if (!p.isEmpty()) {
+                        selected.add(p);
+                    }
+                }
+            } catch (Exception ex) {
+                return false;
+            }
+            if (selected.isEmpty()) {
+                return false;
+            }
+            String[] paths = selected.toArray(new String[0]);
+            JTree.DropLocation dl = (JTree.DropLocation) support.getDropLocation();
+            TreePath path = dl.getPath();
+            int childIndex = dl.getChildIndex();
+            TocEditPlan plan;
+            if (childIndex >= 0) {
+                DefaultMutableTreeNode parentNode;
+                if (path == null || path.getLastPathComponent() == root) {
+                    parentNode = root;
+                } else if (path.getLastPathComponent() instanceof TocTreeNode ptn) {
+                    parentNode = ptn;
+                } else {
+                    return false;
+                }
+                if (parentNode == root) {
+                    if (childIndex >= root.getChildCount()) {
+                        plan = TocKt.editTocMoveToRoot(currentRoots, paths);
+                    } else {
+                        Object child = root.getChildAt(childIndex);
+                        if (!(child instanceof TocTreeNode target)) {
+                            return false;
+                        }
+                        plan = TocKt.editTocMoveBefore(currentRoots, paths, target.node.getPath());
+                    }
+                } else {
+                    TocTreeNode parent = (TocTreeNode) parentNode;
+                    if (childIndex >= parent.getChildCount()) {
+                        plan = TocKt.editTocMoveInto(currentRoots, paths, parent.node.getPath());
+                    } else {
+                        Object child = parent.getChildAt(childIndex);
+                        if (!(child instanceof TocTreeNode target)) {
+                            return false;
+                        }
+                        plan = TocKt.editTocMoveBefore(currentRoots, paths, target.node.getPath());
+                    }
+                }
+            } else if (path == null || path.getLastPathComponent() == root) {
+                plan = TocKt.editTocMoveToRoot(currentRoots, paths);
+            } else if (path.getLastPathComponent() instanceof TocTreeNode target) {
+                plan = TocKt.editTocMoveInto(currentRoots, paths, target.node.getPath());
+            } else {
+                return false;
+            }
+            applyPlan(plan, selected);
+            return plan.getChanged();
+        }
+    }
+
+    private abstract class EditSelectedAction extends AnAction {
+        protected EditSelectedAction(String text, String description) {
+            super(text, description, null);
+        }
+
+        @Override
+        public ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.EDT;
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            e.getPresentation().setEnabled(!project.isDisposed() && !selectedPaths().isEmpty());
+        }
+    }
+
+    private final class IndentAction extends EditSelectedAction {
+        IndentAction() {
+            super("缩进", "把选中节点缩进为前一个同级节点的子节点（Tab），并自动修改序号");
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            indentSelected();
+        }
+    }
+
+    private final class OutdentAction extends EditSelectedAction {
+        OutdentAction() {
+            super("取消缩进", "把选中节点提升为父节点之后的同级节点（Shift+Tab），并自动修改序号");
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            outdentSelected();
         }
     }
 

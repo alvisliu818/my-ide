@@ -168,3 +168,451 @@ fun buildTocTree(markers: Array<TocMarker>): Array<TocNode> {
         .sortedWith(Comparator { a, b -> compareTocSegments(a.segments, b.segments) })
     return roots.map { it.freeze() }.toTypedArray()
 }
+
+// —— 树的交互编辑（缩进/取消缩进/拖拽排序）与自动改序号 ——
+
+/** 旧位置号 → 新位置号。 */
+@JsExport
+data class TocPathChange(
+    val oldPath: String,
+    val newPath: String,
+)
+
+/** 结构调整结果：操作后的新树 + 每个旧节点的编号变化。 */
+@JsExport
+data class TocEditPlan(
+    /** 是否真的发生了结构变化 */
+    val changed: Boolean,
+    /** 未变化时的原因提示（如「第一个节点不能缩进」）；成功时为空串 */
+    val message: String,
+    /** 操作后的新树（已经按同层 1..N 重新编号） */
+    val roots: Array<TocNode>,
+    /** 旧路径 → 新路径（包含所有保留下来的节点，便于适配层同步选中项） */
+    val changes: Array<TocPathChange>,
+)
+
+/** 文本里一处 toc 位置号替换（行号 1-based，列 0-based，UTF-16 code unit）。 */
+@JsExport
+data class TocTextEdit(
+    val line: Int,
+    val startColumn: Int,
+    val endColumn: Int,
+    val newText: String,
+)
+
+private class TocMutableNode(
+    val oldPath: String,
+    val title: String,
+    val file: String?,
+    val line: Int,
+    val placeholder: Boolean,
+    val duplicates: Int,
+) {
+    var parent: TocMutableNode? = null
+    val children = mutableListOf<TocMutableNode>()
+    var newPath: String = ""
+}
+
+private class TocEditModel(
+    val forest: MutableList<TocMutableNode>,
+    val byOldPath: Map<String, TocMutableNode>,
+)
+
+private fun cloneTocForest(roots: Array<TocNode>): TocEditModel {
+    val forest = mutableListOf<TocMutableNode>()
+    val byPath = LinkedHashMap<String, TocMutableNode>()
+    fun cloneNode(n: TocNode, parent: TocMutableNode?): TocMutableNode {
+        val m = TocMutableNode(n.path, n.title, n.file, n.line, n.placeholder, n.duplicates)
+        m.parent = parent
+        byPath[m.oldPath] = m
+        for (c in n.children) {
+            m.children.add(cloneNode(c, m))
+        }
+        return m
+    }
+    for (r in roots) {
+        forest.add(cloneNode(r, null))
+    }
+    return TocEditModel(forest, byPath)
+}
+
+private fun siblingsOf(node: TocMutableNode, model: TocEditModel): MutableList<TocMutableNode> {
+    val p = node.parent
+    return if (p == null) model.forest else p.children
+}
+
+private fun preorderIndex(forest: List<TocMutableNode>): Map<TocMutableNode, Int> {
+    val order = LinkedHashMap<TocMutableNode, Int>()
+    var next = 0
+    fun walk(list: List<TocMutableNode>) {
+        for (n in list) {
+            order[n] = next++
+            walk(n.children)
+        }
+    }
+    walk(forest)
+    return order
+}
+
+/** 选中的节点里，如果同时选了祖先和后代，只保留祖先（移动祖先会带着后代）；结果按树先序排序。 */
+private fun normalizeTocSelection(model: TocEditModel, selected: Array<String>): List<TocMutableNode> {
+    val requested = HashSet<String>()
+    for (p in selected) {
+        if (p.isNotEmpty()) {
+            requested.add(p)
+        }
+    }
+    if (requested.isEmpty()) {
+        return emptyList()
+    }
+    val picked = ArrayList<TocMutableNode>()
+    for ((oldPath, node) in model.byOldPath) {
+        if (!requested.contains(oldPath)) {
+            continue
+        }
+        var ancestor = node.parent
+        var covered = false
+        while (ancestor != null) {
+            if (requested.contains(ancestor.oldPath)) {
+                covered = true
+                break
+            }
+            ancestor = ancestor.parent
+        }
+        if (!covered) {
+            picked.add(node)
+        }
+    }
+    val order = preorderIndex(model.forest)
+    picked.sortWith(Comparator { a, b -> (order[a] ?: 0).compareTo(order[b] ?: 0) })
+    return picked
+}
+
+private fun tocStructureSignature(forest: List<TocMutableNode>): String {
+    val sb = StringBuilder()
+    fun walk(list: List<TocMutableNode>, depth: Int) {
+        for (n in list) {
+            sb.append(depth).append(':').append(n.oldPath).append(';')
+            walk(n.children, depth + 1)
+        }
+    }
+    walk(forest, 0)
+    return sb.toString()
+}
+
+private fun pruneEmptyPlaceholders(forest: MutableList<TocMutableNode>) {
+    fun pruneList(list: MutableList<TocMutableNode>) {
+        val it = list.iterator()
+        while (it.hasNext()) {
+            val n = it.next()
+            pruneList(n.children)
+            if (n.placeholder && n.children.isEmpty()) {
+                it.remove()
+            }
+        }
+    }
+    pruneList(forest)
+}
+
+private fun isAncestorOrSelf(possibleAncestor: TocMutableNode, node: TocMutableNode): Boolean {
+    var cur: TocMutableNode? = node
+    while (cur != null) {
+        if (cur === possibleAncestor) {
+            return true
+        }
+        cur = cur.parent
+    }
+    return false
+}
+
+private fun finishTocEdit(
+    model: TocEditModel,
+    beforeSignature: String,
+    fallbackRoots: Array<TocNode>,
+    noChangeMessage: String,
+): TocEditPlan {
+    pruneEmptyPlaceholders(model.forest)
+    if (tocStructureSignature(model.forest) == beforeSignature) {
+        return TocEditPlan(false, noChangeMessage, fallbackRoots, emptyArray())
+    }
+    val changes = ArrayList<TocPathChange>()
+    fun assignPaths(list: List<TocMutableNode>, parentPath: String) {
+        for ((index, n) in list.withIndex()) {
+            val np = if (parentPath.isEmpty()) (index + 1).toString() else parentPath + "." + (index + 1)
+            n.newPath = np
+            changes.add(TocPathChange(n.oldPath, np))
+            assignPaths(n.children, np)
+        }
+    }
+    assignPaths(model.forest, "")
+    fun toNodes(list: List<TocMutableNode>): Array<TocNode> =
+        list.map { n ->
+            TocNode(
+                n.newPath, n.title, n.file, n.line, n.placeholder, n.duplicates,
+                toNodes(n.children),
+            )
+        }.toTypedArray()
+    return TocEditPlan(true, "", toNodes(model.forest), changes.toTypedArray())
+}
+
+/** 缩进：选中节点（或连续选区块）变成前一个同级节点的最后一个子节点；整棵树按新顺序重新编号。 */
+@JsExport
+fun editTocIndent(roots: Array<TocNode>, selected: Array<String>): TocEditPlan {
+    val model = cloneTocForest(roots)
+    val before = tocStructureSignature(model.forest)
+    val picked = normalizeTocSelection(model, selected)
+    if (picked.isEmpty()) {
+        return TocEditPlan(false, "请先选择要缩进的节点", roots, emptyArray())
+    }
+    val pickedSet = picked.toHashSet()
+    var moved = false
+    fun processChildren(children: MutableList<TocMutableNode>) {
+        // 先处理更深层，避免外层移动改变当前列表
+        for (child in children.toList()) {
+            processChildren(child.children)
+        }
+        var i = 0
+        while (i < children.size) {
+            if (!pickedSet.contains(children[i])) {
+                i++
+                continue
+            }
+            var j = i
+            while (j + 1 < children.size && pickedSet.contains(children[j + 1])) {
+                j++
+            }
+            if (i == 0) {
+                // 同级第一个节点无法再缩进（连续块首节点也一样）
+                i = j + 1
+                continue
+            }
+            val dest = children[i - 1]
+            val block = children.subList(i, j + 1).toList()
+            repeat(block.size) { children.removeAt(i) }
+            for (b in block) {
+                b.parent = dest
+                dest.children.add(b)
+            }
+            moved = true
+            // 删除后 i 指向未处理的下一个同级节点
+        }
+    }
+    processChildren(model.forest)
+    if (!moved) {
+        return TocEditPlan(false, "第一个节点不能缩进（前面没有同级节点）", roots, emptyArray())
+    }
+    return finishTocEdit(model, before, roots, "位置没有变化")
+}
+
+/** 取消缩进：选中节点变成其父节点之后的同级节点；父节点是占位节点时自动清理空占位。 */
+@JsExport
+fun editTocOutdent(roots: Array<TocNode>, selected: Array<String>): TocEditPlan {
+    val model = cloneTocForest(roots)
+    val before = tocStructureSignature(model.forest)
+    val picked = normalizeTocSelection(model, selected)
+    if (picked.isEmpty()) {
+        return TocEditPlan(false, "请先选择要取消缩进的节点", roots, emptyArray())
+    }
+    val pickedSet = picked.toHashSet()
+    val parentOrder = LinkedHashSet<TocMutableNode>()
+    for (n in picked) {
+        val p = n.parent
+        if (p != null) {
+            parentOrder.add(p)
+        }
+    }
+    if (parentOrder.isEmpty()) {
+        return TocEditPlan(false, "顶层节点不能取消缩进", roots, emptyArray())
+    }
+    var moved = false
+    for (parent in parentOrder) {
+        val block = parent.children.filter { pickedSet.contains(it) }
+        if (block.isEmpty()) {
+            continue
+        }
+        parent.children.removeAll(block)
+        val gp = parent.parent
+        val gpList = if (gp == null) model.forest else gp.children
+        val idx = gpList.indexOf(parent)
+        if (idx < 0) {
+            // 理论上不会发生：把子节点还回去避免丢失
+            parent.children.addAll(block)
+            continue
+        }
+        gpList.addAll(idx + 1, block)
+        for (b in block) {
+            b.parent = gp
+        }
+        moved = true
+    }
+    if (!moved) {
+        return TocEditPlan(false, "顶层节点不能取消缩进", roots, emptyArray())
+    }
+    return finishTocEdit(model, before, roots, "位置没有变化")
+}
+
+private fun moveTocRelative(
+    roots: Array<TocNode>,
+    selected: Array<String>,
+    targetPath: String,
+    after: Boolean,
+): TocEditPlan {
+    val model = cloneTocForest(roots)
+    val before = tocStructureSignature(model.forest)
+    val picked = normalizeTocSelection(model, selected)
+    if (picked.isEmpty()) {
+        return TocEditPlan(false, "请先选择要移动的节点", roots, emptyArray())
+    }
+    val target = model.byOldPath[targetPath]
+        ?: return TocEditPlan(false, "找不到目标节点", roots, emptyArray())
+    for (sel in picked) {
+        if (isAncestorOrSelf(sel, target)) {
+            return TocEditPlan(false, "不能移动到自身或子节点旁边", roots, emptyArray())
+        }
+    }
+    for (sel in picked) {
+        siblingsOf(sel, model).remove(sel)
+    }
+    val targetList = siblingsOf(target, model)
+    val idx = targetList.indexOf(target)
+    if (idx < 0) {
+        return TocEditPlan(false, "找不到目标节点", roots, emptyArray())
+    }
+    val insertAt = if (after) idx + 1 else idx
+    targetList.addAll(insertAt, picked)
+    for (sel in picked) {
+        sel.parent = target.parent
+    }
+    return finishTocEdit(model, before, roots, "位置没有变化")
+}
+
+/** 把选中节点移动到目标节点之前（成为同级）。 */
+@JsExport
+fun editTocMoveBefore(roots: Array<TocNode>, selected: Array<String>, targetPath: String): TocEditPlan =
+    moveTocRelative(roots, selected, targetPath, after = false)
+
+/** 把选中节点移动到目标节点之后（成为同级）。 */
+@JsExport
+fun editTocMoveAfter(roots: Array<TocNode>, selected: Array<String>, targetPath: String): TocEditPlan =
+    moveTocRelative(roots, selected, targetPath, after = true)
+
+/** 把选中节点移动为目标节点的最后一个子节点。 */
+@JsExport
+fun editTocMoveInto(roots: Array<TocNode>, selected: Array<String>, targetPath: String): TocEditPlan {
+    val model = cloneTocForest(roots)
+    val before = tocStructureSignature(model.forest)
+    val picked = normalizeTocSelection(model, selected)
+    if (picked.isEmpty()) {
+        return TocEditPlan(false, "请先选择要移动的节点", roots, emptyArray())
+    }
+    val target = model.byOldPath[targetPath]
+        ?: return TocEditPlan(false, "找不到目标节点", roots, emptyArray())
+    for (sel in picked) {
+        if (isAncestorOrSelf(sel, target)) {
+            return TocEditPlan(false, "不能移动到自身或子节点下", roots, emptyArray())
+        }
+    }
+    for (sel in picked) {
+        siblingsOf(sel, model).remove(sel)
+    }
+    for (sel in picked) {
+        sel.parent = target
+        target.children.add(sel)
+    }
+    return finishTocEdit(model, before, roots, "位置没有变化")
+}
+
+/** 把选中节点移动到最顶层末尾。 */
+@JsExport
+fun editTocMoveToRoot(roots: Array<TocNode>, selected: Array<String>): TocEditPlan {
+    val model = cloneTocForest(roots)
+    val before = tocStructureSignature(model.forest)
+    val picked = normalizeTocSelection(model, selected)
+    if (picked.isEmpty()) {
+        return TocEditPlan(false, "请先选择要移动的节点", roots, emptyArray())
+    }
+    for (sel in picked) {
+        siblingsOf(sel, model).remove(sel)
+    }
+    for (sel in picked) {
+        sel.parent = null
+        model.forest.add(sel)
+    }
+    return finishTocEdit(model, before, roots, "位置没有变化")
+}
+
+/**
+ * 通用「拖到某个节点上」：同一父级下按越过目标的方向重排（从目标前面拖过来 → 放到目标后面；
+ * 从后面拖过来 → 放到目标前面），跨父级则挂到目标节点末尾；目标为空时由调用方走 MoveToRoot。
+ */
+@JsExport
+fun editTocDropOn(roots: Array<TocNode>, selected: Array<String>, targetPath: String): TocEditPlan {
+    val model = cloneTocForest(roots)
+    val picked = normalizeTocSelection(model, selected)
+    if (picked.isEmpty()) {
+        return TocEditPlan(false, "请先选择要移动的节点", roots, emptyArray())
+    }
+    val target = model.byOldPath[targetPath]
+        ?: return TocEditPlan(false, "找不到目标节点", roots, emptyArray())
+    for (sel in picked) {
+        if (isAncestorOrSelf(sel, target)) {
+            return TocEditPlan(false, "不能移动到自身或子节点下", roots, emptyArray())
+        }
+    }
+    val targetParent = target.parent
+    val sameParent = picked.all { it.parent === targetParent }
+    if (!sameParent) {
+        return editTocMoveInto(roots, selected, targetPath)
+    }
+    val list = if (targetParent == null) model.forest else targetParent.children
+    val targetIdx = list.indexOf(target)
+    val firstPickedIdx = list.indexOf(picked.first())
+    if (targetIdx < 0 || firstPickedIdx < 0) {
+        return TocEditPlan(false, "找不到目标节点", roots, emptyArray())
+    }
+    return if (firstPickedIdx < targetIdx) {
+        moveTocRelative(roots, selected, targetPath, after = true)
+    } else {
+        moveTocRelative(roots, selected, targetPath, after = false)
+    }
+}
+
+/**
+ * 按「旧位置号 → 新位置号」映射扫描文本，返回所有需要替换的 `toc[位置号]` 数字段区间。
+ * 一次性匹配原始文本（不做顺序字符串替换），因此交换序号等环形映射也不会互相覆盖。
+ */
+@JsExport
+fun computeTocTextEdits(text: String, changes: Array<TocPathChange>): Array<TocTextEdit> {
+    if (changes.isEmpty()) {
+        return emptyArray()
+    }
+    val map = HashMap<String, String>()
+    for (c in changes) {
+        map[c.oldPath] = c.newPath
+    }
+    val out = ArrayList<TocTextEdit>()
+    val lines = text.split("\n")
+    for ((index, rawLine) in lines.withIndex()) {
+        val line = if (rawLine.endsWith("\r")) rawLine.substring(0, rawLine.length - 1) else rawLine
+        if (!line.contains("toc[")) {
+            continue
+        }
+        for (m in TOC_MARKER.findAll(line)) {
+            val segs = parseTocPath(m.groupValues[1]) ?: continue
+            if (m.groupValues[2].trim().isEmpty()) {
+                continue
+            }
+            val oldKey = segs.joinToString(".")
+            val newPath = map[oldKey] ?: continue
+            val rawPath = m.groupValues[1]
+            if (rawPath == newPath) {
+                continue
+            }
+            // 正则固定为 toc[<数字段>][...]，数字段起点 = 匹配起点 + "toc[" 长度
+            val start = m.range.first + 4
+            val end = start + rawPath.length
+            out.add(TocTextEdit(index + 1, start, end, newPath))
+        }
+    }
+    return out.toTypedArray()
+}

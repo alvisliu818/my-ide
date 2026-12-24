@@ -124,3 +124,34 @@ export interface TocNode {
 
 export function scanToc(text: string, file: string): TocMarker[];
 export function buildTocTree(markers: TocMarker[]): TocNode[];
+
+export interface TocPathChange {
+  oldPath: string;
+  newPath: string;
+}
+
+export interface TocEditPlan {
+  changed: boolean;
+  message: string;
+  roots: TocNode[];
+  changes: TocPathChange[];
+}
+
+export interface TocTextEdit {
+  /** 1-based 行号 */
+  line: number;
+  /** 0-based 行内起始列（UTF-16） */
+  startColumn: number;
+  /** 0-based 行内结束列（不含） */
+  endColumn: number;
+  newText: string;
+}
+
+export function editTocIndent(roots: TocNode[], selected: string[]): TocEditPlan;
+export function editTocOutdent(roots: TocNode[], selected: string[]): TocEditPlan;
+export function editTocMoveBefore(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
+export function editTocMoveAfter(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
+export function editTocMoveInto(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
+export function editTocMoveToRoot(roots: TocNode[], selected: string[]): TocEditPlan;
+export function editTocDropOn(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
+export function computeTocTextEdits(text: string, changes: TocPathChange[]): TocTextEdit[];
