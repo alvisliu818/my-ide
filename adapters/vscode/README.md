@@ -59,7 +59,12 @@ E:\HOME\Code                     ← 工作区根（父仓/私有仓，交给内
 - 右键「按配置生成同名文件…」：QuickPick 列出 `myVscode.customFileRules` 里的规则，
   按规则后缀 / 模板（`{{source}}` / `{{base}}` / `{{target}}`）/ 复制源内容生成；
   改设置即时生效
-- 编辑器右键同样提供以上同名文件动作
+- 编辑器和资源管理器右键提供以上同名文件动作
+- Markdown 预览在上、编辑在下：打开 Markdown 文件（`.md` / `.markdown`）时默认自动把当前编辑分组向上拆分，
+  上方打开内置 Markdown 预览（`markdown.showPreview`），下方保留源编辑器并把焦点与光标交回下方；
+  不重复拆栏（同一文档只自动执行一次，关闭预览后不会再次自动拆开）。
+  也可右键编辑器/资源管理器中的 `.md` 文件，或命令面板执行「Markdown：预览在上、编辑在下」重新应用。
+  自动行为由 `myVscode.markdownPreviewTopOnOpen` 控制（默认开）。
 - 大纲跳转树：活动栏「My VS Code」面板下的「大纲跳转树」视图。扫描工作区文本文件注释里的
   `toc[1.2][节点名]` 标记（`[1.2]` = 树中位置，第一层第 1 个、第二层第 2 个；`[节点名]` = 显示名），
   跨文件汇总成一棵树，同层按数字大小排序（`1.9` 在 `1.10` 前）；节点行显示为 `1.2 节点名`
@@ -84,6 +89,7 @@ pre-commit 钩子仍在外迁 git-dir 的 `hooks/` 下生效 —— 钩子拦截
 | `myVscode.autoDiscover` | `true` | 自动解析根目录 `*-gl.sh` 脚本生成绑定 |
 | `myVscode.bindings` | `[]` | 手动绑定 `[{ workTree, gitDir, label, force }]` |
 | `myVscode.openMdInSplitDown` | `true` | 新建同名 MD 后在下方分栏打开（无编辑器时回退普通打开） |
+| `myVscode.markdownPreviewTopOnOpen` | `true` | 打开 Markdown 文件时自动排成预览在上、编辑在下（每个文档首次打开执行一次） |
 | `myVscode.sameNameFileCopyContent` | `false` | 生成同名文件时复制源内容 |
 | `myVscode.customFileRules` | `[]` | 自定义同名文件规则 `[{ label, suffix, template, copyContent }]` |
 

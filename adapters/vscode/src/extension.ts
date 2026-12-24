@@ -15,6 +15,7 @@ import {
 import { registerPathCompletions } from './completion';
 import { GraphProvider, openCommit as graphOpenCommit } from './graph';
 import { TocProvider } from './toc';
+import { installMarkdownPreviewTop, layoutMarkdownPreviewTop } from './markdown';
 
 type RepoBag = { repo?: BindingRepo; entries: { entry: StatusEntry; group: string }[] };
 
@@ -565,6 +566,21 @@ export function activate(ctx: vscode.ExtensionContext): void {
     log.appendLine(`[MD] ${target.fsPath}`);
   });
 
+  reg('myVscode.markdownPreviewTop', async (arg?: unknown) => {
+    const first = Array.isArray(arg) ? arg[0] : arg;
+    const uri = first instanceof vscode.Uri ? first : undefined;
+    try {
+      const ok = await layoutMarkdownPreviewTop(uri, log);
+      if (!ok) {
+        info('请先打开一个 Markdown 文件。');
+      }
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e);
+      log.appendLine(`[Markdown] 布局失败：${msg}`);
+      error(`Markdown 布局失败：${msg}`);
+    }
+  });
+
   reg('myVscode.newSameNameOtherFile', async (...args: unknown[]) => {
     const src = sourceUriFromArg(args[0]);
     if (!src) {
@@ -748,6 +764,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
     info(`已按配置生成 ${target}。`);
     log.appendLine(`[配置生成] ${uri.fsPath}`);
   });
+
+  installMarkdownPreviewTop(ctx, log);
 }
 
 export function deactivate(): void {

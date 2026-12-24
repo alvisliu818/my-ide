@@ -15,6 +15,7 @@
       <li>右键「生成同名数据文件」：同目录生成 <code>&lt;base&gt;_data.&lt;ext&gt;</code>（<code>test.py</code> → <code>test_data.py</code>）；已存在则取最小未占用序号（<code>test_data_0.py</code> → <code>test_data_1.py</code>…），创建空文件后打开。</li>
       <li>右键「按配置生成同名文件」：设置页里增删改规则（菜单文本 / 文件名后缀 / 初始内容模板 / 是否复制源内容），每条规则自动变成一个右键动作，保存后立即生效，无需重装或重启；规则为空时子菜单提供直达设置页的入口。</li>
       <li>大纲跳转树工具窗：注释里写 <code>toc[1.2][节点名]</code>（位置号 + 显示名），扫描项目汇总成树，点击节点跳到标记所在文件对应行且保持选中；支持多选、Tab/Shift+Tab 缩进/取消缩进、拖拽排序，调整后自动连续重编号并改写对应文件里的标记。</li>
+      <li>Markdown 上下分栏：打开 Markdown 文件时自动切换为预览视图在上、编辑视图在下（可在设置关闭），也可右键「Markdown：预览在上、编辑在下」重新应用。</li>
     </ul>
     ]]></description>
 
@@ -103,6 +104,12 @@
                 text="新建同名 MD 文件" icon="AllIcons.FileTypes.Text">
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+
+        <action id="myPycharm.mdPreviewTop" class="local.autoclaw.mypycharm.MarkdownPreviewTopAction"
+                text="Markdown：预览在上、编辑在下">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
         </action>
 
         <action id="myPycharm.newSameNameOtherFile" class="local.autoclaw.mypycharm.NewSameNameOtherFileAction"
