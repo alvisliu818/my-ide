@@ -14,6 +14,15 @@ data class TocMarker(
     val line: Int,
 )
 
+/** 同一位置号的一处具体标记（用于把位置重复的所有位置都展示出来）。 */
+@JsExport
+data class TocOccurrence(
+    val title: String,
+    val file: String,
+    /** 1-based 行号 */
+    val line: Int,
+)
+
 /** 大纲树节点。 */
 @JsExport
 data class TocNode(
@@ -27,6 +36,8 @@ data class TocNode(
     val placeholder: Boolean,
     /** 同一位置号的重复标记数（0 = 唯一；>0 表示冲突，节点指向排序后的第一条） */
     val duplicates: Int,
+    /** 该位置号的全部标记（按 file、line 排序，第一条即主节点；占位节点为空） */
+    val occurrences: Array<TocOccurrence>,
     val children: Array<TocNode>,
 )
 
@@ -146,12 +157,13 @@ private class TocNodeBuilder(
     val line: Int,
     val placeholder: Boolean,
     val duplicates: Int,
+    val occurrences: Array<TocOccurrence>,
 ) {
     val children = mutableListOf<TocNodeBuilder>()
 
     fun freeze(): TocNode {
         children.sortWith(Comparator { a, b -> compareTocSegments(a.segments, b.segments) })
-        return TocNode(path, title, file, line, placeholder, duplicates,
+        return TocNode(path, title, file, line, placeholder, duplicates, occurrences,
             children.map { it.freeze() }.toTypedArray())
     }
 }
@@ -190,15 +202,17 @@ fun buildTocTree(markers: Array<TocMarker>): Array<TocNode> {
     for ((path, g) in grouped) {
         val sorted = g.second.sortedWith(compareBy<TocMarker> { it.file }.thenBy { it.line })
         val first = sorted[0]
+        val occurrences = sorted.map { TocOccurrence(it.title, it.file, it.line) }.toTypedArray()
         builders[path] = TocNodeBuilder(
             path, g.first, first.title, first.file, first.line,
-            placeholder = false, duplicates = sorted.size - 1,
+            placeholder = false, duplicates = sorted.size - 1, occurrences = occurrences,
         )
     }
 
     fun ensurePlaceholder(path: String, segs: IntArray): TocNodeBuilder {
         builders[path]?.let { return it }
-        val b = TocNodeBuilder(path, segs, "未命名", null, 0, placeholder = true, duplicates = 0)
+        val b = TocNodeBuilder(path, segs, "未命名", null, 0, placeholder = true,
+            duplicates = 0, occurrences = emptyArray())
         builders[path] = b
         if (segs.size > 1) {
             val parent = ensurePlaceholder(parentPathOf(segs), segs.copyOfRange(0, segs.size - 1))
@@ -259,6 +273,7 @@ private class TocMutableNode(
     val line: Int,
     val placeholder: Boolean,
     val duplicates: Int,
+    val occurrences: Array<TocOccurrence>,
 ) {
     var parent: TocMutableNode? = null
     val children = mutableListOf<TocMutableNode>()
@@ -274,7 +289,7 @@ private fun cloneTocForest(roots: Array<TocNode>): TocEditModel {
     val forest = mutableListOf<TocMutableNode>()
     val byPath = LinkedHashMap<String, TocMutableNode>()
     fun cloneNode(n: TocNode, parent: TocMutableNode?): TocMutableNode {
-        val m = TocMutableNode(n.path, n.title, n.file, n.line, n.placeholder, n.duplicates)
+        val m = TocMutableNode(n.path, n.title, n.file, n.line, n.placeholder, n.duplicates, n.occurrences)
         m.parent = parent
         byPath[m.oldPath] = m
         for (c in n.children) {
@@ -400,7 +415,7 @@ private fun finishTocEdit(
     fun toNodes(list: List<TocMutableNode>): Array<TocNode> =
         list.map { n ->
             TocNode(
-                n.newPath, n.title, n.file, n.line, n.placeholder, n.duplicates,
+                n.newPath, n.title, n.file, n.line, n.placeholder, n.duplicates, n.occurrences,
                 toNodes(n.children),
             )
         }.toTypedArray()

@@ -4,6 +4,7 @@ import {
   TocEditPlan,
   TocMarker,
   TocNode,
+  TocOccurrence,
   buildTocTree,
   computeTocTextEditsForFile,
   editTocDropOn,
@@ -22,11 +23,13 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
 /** 树的本地拖拽 MIME（与视图 id 对应：myVscode.tocView） */
 const TOC_MIME = 'application/vnd.code.tree.myvscode.tocview';
 
-/** 树节点：core 组装出的 TocNode；uri 为扫描时记录的文件定位（占位节点没有）。 */
+/** 树节点：core 组装出的 TocNode；uri 为扫描时记录的文件定位（占位节点没有）。
+ *  occurrence 非空时表示该行是「同一位置号的另一处标记」的只读展示项，不参与结构编辑。 */
 export class TocItem {
   constructor(
     readonly node: TocNode,
     readonly uri?: vscode.Uri,
+    readonly occurrence?: TocOccurrence,
   ) {}
 }
 
@@ -188,19 +191,52 @@ export class TocProvider
 
   async getChildren(element?: TocItem): Promise<TocItem[]> {
     await this.ensureScanned();
-    const nodes = element ? element.node.children : (this.treeRoots ?? []);
-    return nodes.map((n) => new TocItem(n, n.file ? this.uris.get(n.file) : undefined));
+    if (element) {
+      if (element.occurrence) {
+        return [];
+      }
+      const items: TocItem[] = [];
+      // 位置重复时把其余几处标记也挂成可点击的「同位置」子项展示出来
+      const occs = element.node.occurrences ?? [];
+      for (let i = 1; i < occs.length; i++) {
+        const o = occs[i];
+        items.push(new TocItem(element.node, this.uris.get(o.file), o));
+      }
+      for (const n of element.node.children) {
+        items.push(new TocItem(n, n.file ? this.uris.get(n.file) : undefined));
+      }
+      return items;
+    }
+    return (this.treeRoots ?? []).map((n) => new TocItem(n, n.file ? this.uris.get(n.file) : undefined));
   }
 
   getTreeItem(el: TocItem): vscode.TreeItem {
     const n = el.node;
-    const hasChildren = n.children.length > 0;
+    if (el.occurrence) {
+      const o = el.occurrence;
+      const it = new vscode.TreeItem(
+        `${n.path} ${o.title}`,
+        vscode.TreeItemCollapsibleState.None,
+      );
+      it.id = `occ:${n.path}:${o.file}:${o.line}:${o.title}`;
+      it.description = `${o.file}:${o.line} · 同位置`;
+      it.tooltip = `位置 [${n.path}] 的同位置重复标记\n${o.file}:${o.line} ${o.title}`;
+      it.contextValue = 'tocOccurrence';
+      it.command = {
+        command: 'myVscode.tocOpen',
+        title: '跳转到 TOC 标记',
+        arguments: [o.file, o.line],
+      };
+      return it;
+    }
+    const occs = n.occurrences ?? [];
+    const hasChildren = n.children.length > 0 || occs.length > 1;
     const depth = n.path.split('.').length;
     // 节点名前面显式显示位置序号，如「1.2 配置说明」
     const it = new vscode.TreeItem(
       `${n.path} ${n.title}`,
       hasChildren
-        ? depth === 1
+        ? n.duplicates > 0 || depth === 1
           ? vscode.TreeItemCollapsibleState.Expanded
           : vscode.TreeItemCollapsibleState.Collapsed
         : vscode.TreeItemCollapsibleState.None,
@@ -215,7 +251,8 @@ export class TocProvider
     }
     if (n.duplicates > 0) {
       it.description = `${n.file}:${n.line} · 重复 ×${n.duplicates + 1}`;
-      it.tooltip = `位置 [${n.path}] 有 ${n.duplicates + 1} 处标记（点击跳到第一处）\n${n.file}:${n.line}`;
+      const lines = occs.map((o, i) => `${i === 0 ? '主' : '重复'}：${o.file}:${o.line} ${o.title}`).join('\n');
+      it.tooltip = `位置 [${n.path}] 有 ${n.duplicates + 1} 处标记（已展开列出，点击各自跳转）\n${lines}`;
     } else {
       it.description = `${n.file}:${n.line}`;
       it.tooltip = `[${n.path}] ${n.title}\n${n.file}:${n.line}`;
@@ -264,13 +301,17 @@ export class TocProvider
   }
 
   handleDrag(source: readonly TocItem[], dataTransfer: vscode.DataTransfer): void {
-    if (!source.length) {
+    const editable = source.filter((s) => !s.occurrence);
+    if (!editable.length) {
       return;
     }
-    dataTransfer.set(TOC_MIME, new vscode.DataTransferItem(source.map((s) => s.node.path)));
+    dataTransfer.set(TOC_MIME, new vscode.DataTransferItem(editable.map((s) => s.node.path)));
   }
 
   async handleDrop(target: TocItem | undefined, dataTransfer: vscode.DataTransfer): Promise<void> {
+    if (target?.occurrence) {
+      return;
+    }
     const item = dataTransfer.get(TOC_MIME);
     const raw = item?.value;
     let paths: string[] = [];
@@ -296,7 +337,8 @@ export class TocProvider
   }
 
   private resolveSelectedPaths(arg: unknown, selectedArg: unknown): string[] {
-    const isItem = (x: unknown): x is TocItem => x instanceof TocItem;
+    // 「同位置」重复项只用于展示/跳转，不能参与缩进或拖拽
+    const isItem = (x: unknown): x is TocItem => x instanceof TocItem && x.occurrence === undefined;
     let items: TocItem[] = [];
     if (Array.isArray(selectedArg)) {
       items = selectedArg.filter(isItem);
