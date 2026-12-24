@@ -233,8 +233,7 @@
       },
       {
         "command": "myVscode.tocRefresh",
-        "title": "My VS Code: 刷新大纲跳转树",
-        "icon": "$(refresh)"
+        "title": "刷新大纲跳转树"
       },
       {
         "command": "myVscode.tocOpen",
@@ -413,10 +412,12 @@
           "command": "myVscode.graphRefresh",
           "group": "navigation@2",
           "when": "view == myVscode.graphView"
-        },
+        }
+      ],
+      "view/item/context": [
         {
           "command": "myVscode.tocRefresh",
-          "group": "navigation@1",
+          "group": "9_toc@1",
           "when": "view == myVscode.tocView"
         }
       ],

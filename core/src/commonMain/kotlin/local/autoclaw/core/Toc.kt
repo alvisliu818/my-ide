@@ -110,7 +110,7 @@ private fun parentPathOf(segments: IntArray): String =
 /**
  * 把标记列表组装成大纲树：
  * - 同层按数字大小排序（1.9 在 1.10 前）；
- * - 缺父节点时自动补「未命名 #1.2」占位父节点（placeholder=true，不可跳转）；
+ * - 缺父节点时自动补「未命名」占位父节点（placeholder=true，显式带位置号，不可跳转）；
  * - 同一位置号重复出现时节点保留一条（按 file、line 排序取第一），duplicates = 其余条数。
  */
 @JsExport
@@ -146,7 +146,7 @@ fun buildTocTree(markers: Array<TocMarker>): Array<TocNode> {
 
     fun ensurePlaceholder(path: String, segs: IntArray): TocNodeBuilder {
         builders[path]?.let { return it }
-        val b = TocNodeBuilder(path, segs, "未命名 #$path", null, 0, placeholder = true, duplicates = 0)
+        val b = TocNodeBuilder(path, segs, "未命名", null, 0, placeholder = true, duplicates = 0)
         builders[path] = b
         if (segs.size > 1) {
             val parent = ensurePlaceholder(parentPathOf(segs), segs.copyOfRange(0, segs.size - 1))

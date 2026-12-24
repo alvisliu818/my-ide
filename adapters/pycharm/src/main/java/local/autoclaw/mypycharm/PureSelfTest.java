@@ -234,7 +234,7 @@ public final class PureSelfTest {
         TocNode t3 = tocRoots[2];
         eq(t3.getPath(), "3", "toc 顶层 3");
         check(t3.getPlaceholder(), "toc 缺父节点占位");
-        eq(t3.getTitle(), "未命名 #3", "toc 占位节点名");
+        eq(t3.getTitle(), "未命名", "toc 占位节点名");
         check(t3.getFile() == null, "toc 占位节点 file 为 null");
         eq(t3.getLine(), 0, "toc 占位节点行号 0");
         eq(t3.getChildren().length, 1, "toc 占位节点子节点数");
