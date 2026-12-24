@@ -1,7 +1,7 @@
 {
   "name": "my-vscode",
   "displayName": "My VS Code",
-  "description": "个人扩展合集：① Python 里输入 [[ 或 ./ 自动提示文件路径补全；② 把 .git 外迁的分离 git 仓库绑定到源代码管理面板；③ 同名文件系列（同名 MD / 其他文件 / 序号文件 / 数据文件 / 配置规则）生成工具；④ 注释里的 toc[1.2][节点名] 标记生成大纲跳转树，点击跳到对应文件对应行；支持多选、Tab/Shift+Tab 缩进/取消缩进、拖拽排序并自动改写序号；⑤ Markdown 预览视图在上、编辑视图在下（打开时自动排列，也可右键/命令触发）。",
+  "description": "个人扩展合集：① Python 里输入 [[ 或 ./ 自动提示文件路径补全；② 把 .git 外迁的分离 git 仓库绑定到源代码管理面板；③ 同名文件系列（同名 MD / 其他文件 / 序号文件 / 数据文件 / 配置规则）生成工具；④ 注释里的 toc[1.2][节点名] 标记生成大纲跳转树，点击跳到对应文件对应行；支持多选、Tab/Shift+Tab 缩进/取消缩进、右键下移并空出序号、拖拽排序并自动改写序号；⑤ Markdown 预览视图在上、编辑视图在下（打开时自动排列，也可右键/命令触发）。",
   "version": "1.0.0",
   "publisher": "autoclaw-local",
   "license": "MIT",
@@ -255,6 +255,10 @@
       {
         "command": "myVscode.tocOutdent",
         "title": "取消缩进 TOC 节点"
+      },
+      {
+        "command": "myVscode.tocShiftDown",
+        "title": "下移并空出序号…"
       }
     ],
     "keybindings": [
@@ -447,6 +451,10 @@
         {
           "command": "myVscode.tocOutdent",
           "when": "false"
+        },
+        {
+          "command": "myVscode.tocShiftDown",
+          "when": "false"
         }
       ],
       "view/title": [
@@ -471,6 +479,11 @@
           "command": "myVscode.tocOutdent",
           "group": "1_toc@2",
           "when": "view == myVscode.tocView"
+        },
+        {
+          "command": "myVscode.tocShiftDown",
+          "group": "1_toc@3",
+          "when": "view == myVscode.tocView && viewItem != tocOccurrence"
         },
         {
           "command": "myVscode.tocRefresh",

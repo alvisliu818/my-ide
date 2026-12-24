@@ -339,6 +339,37 @@ assert.deepEqual(
 const dupEdits = core.computeTocTextEdits(dupText, dupPlan.changes);
 assert.equal(dupEdits.length, 2);
 assert.equal(applyTocEdits(dupText, dupEdits), '# toc[1][A]\n# toc[1.1][B]\n# toc[1.1][B2]\n');
+
+// 下移并空出序号：节点及后续同级的后代同步改序号，已有空号也保留
+const shiftText =
+  '# toc[1][A]\n# toc[2][B]\n# toc[2.1][B1]\n# toc[2.2][B2]\n# toc[3][C]\n# toc[3.1][C1]\n';
+const shiftRoots = core.buildTocTree(core.scanToc(shiftText, 'shift.py'));
+const shiftPlan = core.editTocShiftDown(shiftRoots, '2', 2);
+assert.equal(shiftPlan.changed, true);
+assert.deepEqual(shiftPlan.roots.map((n) => n.path), ['1', '4', '5']);
+assert.deepEqual(shiftPlan.roots[1].children.map((n) => n.path), ['4.1', '4.2']);
+assert.deepEqual(shiftPlan.roots[2].children.map((n) => n.path), ['5.1']);
+assert.equal(Object.fromEntries(shiftPlan.changes.map((c) => [c.oldPath, c.newPath]))['3.1'], '5.1');
+const shiftEdits = core.computeTocTextEdits(shiftText, shiftPlan.changes);
+assert.equal(shiftEdits.length, 5);
+assert.equal(
+  applyTocEdits(shiftText, shiftEdits),
+  '# toc[1][A]\n# toc[4][B]\n# toc[4.1][B1]\n# toc[4.2][B2]\n# toc[5][C]\n# toc[5.1][C1]\n',
+);
+const shiftAgain = core.editTocShiftDown(shiftPlan.roots, '4', 2);
+assert.deepEqual(shiftAgain.roots.map((n) => n.path), ['1', '6', '7']);
+assert.deepEqual(shiftAgain.roots[1].children.map((n) => n.path), ['6.1', '6.2']);
+const nestedShift = core.editTocShiftDown(shiftRoots, '2.1', 2);
+assert.deepEqual(nestedShift.roots[1].children.map((n) => n.path), ['2.3', '2.4']);
+assert.equal(nestedShift.roots[2].path, '3');
+assert.equal(core.editTocShiftDown(shiftRoots, '2', 0).changed, false);
+const shiftDupText = '# toc[1][A]\n# toc[2][B]\n# toc[2][B2]\n';
+const shiftDupRoots = core.buildTocTree(core.scanToc(shiftDupText, 'shiftdup.py'));
+const shiftDupPlan = core.editTocShiftDown(shiftDupRoots, '2', 2);
+assert.equal(shiftDupPlan.roots[1].occurrences.length, 2);
+const shiftDupEdits = core.computeTocTextEdits(shiftDupText, shiftDupPlan.changes);
+assert.equal(shiftDupEdits.length, 2);
+assert.equal(applyTocEdits(shiftDupText, shiftDupEdits), '# toc[1][A]\n# toc[4][B]\n# toc[4][B2]\n');
 const inlineText = 'x = 1  # toc[1][A] toc[2][B]\n# toc[0][bad] toc[3][C]\n';
 const inlineRoots = core.buildTocTree(core.scanToc(inlineText, 'inline.py'));
 const inlinePlan = core.editTocMoveBefore(inlineRoots, ['3'], '1');

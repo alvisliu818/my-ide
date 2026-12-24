@@ -11,6 +11,7 @@ import {
   editTocIndent,
   editTocMoveToRoot,
   editTocOutdent,
+  editTocShiftDown,
   scanToc,
 } from './pure';
 
@@ -262,6 +263,7 @@ export class TocProvider
       title: '跳转到 TOC 标记',
       arguments: [n.file, n.line],
     };
+    it.contextValue = 'tocNode';
     return it;
   }
 
@@ -298,6 +300,43 @@ export class TocProvider
     }
     const plan = kind === 'indent' ? editTocIndent(roots, selected) : editTocOutdent(roots, selected);
     await this.applyPlan(plan, selected);
+  }
+
+  /** 右键「下移并空出序号…」：输入 N 后把节点及后续同级节点（含后代）序号整体下移 N，中间空出 N 个空号。 */
+  async shiftDown(arg?: unknown, selectedArg?: unknown): Promise<void> {
+    await this.ready();
+    const roots = this.treeRoots ?? [];
+    let target: string | undefined;
+    if (arg instanceof TocItem) {
+      if (arg.occurrence) {
+        return;
+      }
+      target = arg.node.path;
+    } else {
+      target = this.resolveSelectedPaths(arg, selectedArg)[0];
+    }
+    if (!target) {
+      vscode.window.setStatusBarMessage('My VS Code：请先选择要下移的 TOC 节点', 2500);
+      return;
+    }
+    const input = await vscode.window.showInputBox({
+      title: '下移并空出序号',
+      prompt: '往下移几个序号（中间空出同样数量的空号），后面的同级节点及其后代也会同步改序号',
+      value: '1',
+      validateInput: (v) => {
+        const t = (v ?? '').trim();
+        if (!/^\d+$/.test(t) || Number(t) < 1) {
+          return '请输入大于 0 的整数';
+        }
+        return undefined;
+      },
+    });
+    if (input === undefined) {
+      return;
+    }
+    const gap = Number(input.trim());
+    const plan = editTocShiftDown(roots, target, gap);
+    await this.applyPlan(plan, [target]);
   }
 
   handleDrag(source: readonly TocItem[], dataTransfer: vscode.DataTransfer): void {
