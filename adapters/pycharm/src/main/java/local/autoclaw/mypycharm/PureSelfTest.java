@@ -1,6 +1,7 @@
 package local.autoclaw.mypycharm;
 
 import local.autoclaw.core.CompletionKt;
+import local.autoclaw.core.CodeSymbol;
 import local.autoclaw.core.GraphCommit;
 import local.autoclaw.core.GraphKt;
 import local.autoclaw.core.NamingKt;
@@ -16,6 +17,7 @@ import local.autoclaw.core.TocNode;
 import local.autoclaw.core.TocPathChange;
 import local.autoclaw.core.TocTextEdit;
 import local.autoclaw.core.WikiMatch;
+import local.autoclaw.core.WikiTarget;
 import local.autoclaw.core.WrapperMatch;
 import local.autoclaw.core.WrapperScriptKt;
 
@@ -115,7 +117,24 @@ public final class PureSelfTest {
         completionCtxCheck(doc, doc.length(), "src/ma", false);
         doc = "./sub/";
         completionCtxCheck(doc, doc.length(), "./sub/", true);
-        System.out.println("OK 补全上下文检测正确");
+        WikiTarget wt = CompletionKt.parseWikiTarget("src/app.py:ru");
+        eq(wt.getPathPart(), "src/app.py", "wiki 成员路径");
+        eq(wt.getMemberPart(), "ru", "wiki 成员查询");
+        eq(String.valueOf(wt.getHasMember()), "true", "wiki 成员模式");
+        WikiTarget relTarget = CompletionKt.parseWikiTarget("../a/b/");
+        eq(String.valueOf(relTarget.getDirPart()), "../a/b/", "wiki 相对目录前缀");
+        CodeSymbol[] syms = CompletionKt.scanPythonSymbols(
+                "class Foo:\n    def bar(self):\n        for i in range(3):\n            x = i\nwhile x:\n    x -= 1\n");
+        Map<String, String> symKinds = new HashMap<>();
+        for (CodeSymbol s : syms) {
+            symKinds.put(s.getName() + ":" + s.getLine(), s.getKind());
+        }
+        eq(symKinds.get("Foo:1"), "class", "扫描 Python 类");
+        eq(symKinds.get("bar:2"), "function", "扫描 Python 函数");
+        eq(symKinds.get("3:3"), "loop", "扫描 Python for 循环");
+        eq(symKinds.get("5:5"), "loop", "扫描 Python while 循环");
+        eq(symKinds.get("x:4"), "variable", "扫描 Python 变量");
+        System.out.println("OK 补全上下文与 Python 符号/循环扫描正确");
 
         // 4) 新建同名其他文件：默认输入（base + 点号）与同名最小序号
         eq(NamingKt.defaultSameNameInput("test.py"), "test.", "默认输入保留 base + 点号");

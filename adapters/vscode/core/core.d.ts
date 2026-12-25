@@ -43,6 +43,20 @@ export interface RelPathMatch {
   dirPart: string;
 }
 
+export interface WikiTarget {
+  pathPart: string;
+  memberPart: string;
+  hasMember: boolean;
+  dirPart: string | null;
+}
+
+export interface CodeSymbol {
+  name: string;
+  kind: string;
+  line: number;
+  preview: string;
+}
+
 export interface GraphCommit {
   graph: string;
   id: string;
@@ -67,6 +81,8 @@ export function findWikiPrefix(before: string): WikiMatch | null;
 export function matchRelPath(before: string): RelPathMatch | null;
 export function relDirPart(q: string): string | null;
 export function trailingWordLen(rest: string): number;
+export function parseWikiTarget(query: string): WikiTarget;
+export function scanPythonSymbols(text: string): CodeSymbol[];
 
 export function parseGraphLog(stdout: string): GraphCommit[];
 export function relTime(sec: number): string;
