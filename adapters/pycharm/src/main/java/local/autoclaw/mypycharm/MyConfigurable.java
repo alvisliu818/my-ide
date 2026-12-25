@@ -15,10 +15,16 @@ import java.util.List;
 
 /** 设置页（对齐 myVscode.autoDiscover / myVscode.bindings 配置项 + 自定义同名文件规则）。 */
 public final class MyConfigurable implements Configurable {
+    private static final String[] MARKDOWN_LAYOUT_LABELS = {
+            "仅编辑器",
+            "预览在上、编辑在下",
+            "不处理（保持 PyCharm 默认）",
+    };
+
     private final Project project;
     private JCheckBox autoDiscover;
     private JCheckBox openMdInSplitDown;
-    private JCheckBox markdownPreviewTopOnOpen;
+    private JComboBox<String> markdownLayoutCombo;
     private JCheckBox sameNameFileCopyContent;
     private DefaultTableModel model;
     private JTable table;
@@ -47,8 +53,9 @@ public final class MyConfigurable implements Configurable {
         autoDiscover.addActionListener(l -> modified = true);
         openMdInSplitDown = new JCheckBox("新建同名 MD 文件后在下方分栏打开", st.getState().openMdInSplitDown);
         openMdInSplitDown.addActionListener(l -> modified = true);
-        markdownPreviewTopOnOpen = new JCheckBox("打开 Markdown 文件时自动上下分栏（预览在上、编辑在下）", st.getState().markdownPreviewTopOnOpen);
-        markdownPreviewTopOnOpen.addActionListener(l -> modified = true);
+        markdownLayoutCombo = new JComboBox<>(MARKDOWN_LAYOUT_LABELS);
+        markdownLayoutCombo.setSelectedIndex(markdownLayoutIndex(st.getMarkdownOpenLayout()));
+        markdownLayoutCombo.addActionListener(l -> modified = true);
         sameNameFileCopyContent = new JCheckBox("生成同名文件时复制原文件内容（关闭则创建空文件）", st.getState().sameNameFileCopyContent);
         sameNameFileCopyContent.addActionListener(l -> modified = true);
 
@@ -138,17 +145,22 @@ public final class MyConfigurable implements Configurable {
         JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT, bindingsPanel, rulesPanel);
         split.setResizeWeight(0.5);
 
+        JPanel markdownLayoutRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        markdownLayoutRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        markdownLayoutRow.add(new JLabel("打开 Markdown 文件时自动应用布局："));
+        markdownLayoutRow.add(markdownLayoutCombo);
+
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         panel.setBorder(JBUI.Borders.empty(8));
         JPanel north = new JPanel();
         north.setLayout(new BoxLayout(north, BoxLayout.Y_AXIS));
         autoDiscover.setAlignmentX(Component.LEFT_ALIGNMENT);
         openMdInSplitDown.setAlignmentX(Component.LEFT_ALIGNMENT);
-        markdownPreviewTopOnOpen.setAlignmentX(Component.LEFT_ALIGNMENT);
+        markdownLayoutRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         sameNameFileCopyContent.setAlignmentX(Component.LEFT_ALIGNMENT);
         north.add(autoDiscover);
         north.add(openMdInSplitDown);
-        north.add(markdownPreviewTopOnOpen);
+        north.add(markdownLayoutRow);
         north.add(sameNameFileCopyContent);
         panel.add(north, BorderLayout.NORTH);
         panel.add(split, BorderLayout.CENTER);
@@ -165,7 +177,8 @@ public final class MyConfigurable implements Configurable {
         MySettings st = MySettings.getInstance(project);
         st.getState().autoDiscover = autoDiscover.isSelected();
         st.getState().openMdInSplitDown = openMdInSplitDown.isSelected();
-        st.getState().markdownPreviewTopOnOpen = markdownPreviewTopOnOpen.isSelected();
+        st.getState().markdownOpenLayout = markdownLayoutValue(markdownLayoutCombo.getSelectedIndex());
+        st.getState().markdownPreviewTopOnOpen = null;
         st.getState().sameNameFileCopyContent = sameNameFileCopyContent.isSelected();
         List<MySettings.BindingDef> defs = new ArrayList<>();
         for (int i = 0; i < model.getRowCount(); i++) {
@@ -209,7 +222,7 @@ public final class MyConfigurable implements Configurable {
         MySettings st = MySettings.getInstance(project);
         autoDiscover.setSelected(st.getState().autoDiscover);
         openMdInSplitDown.setSelected(st.getState().openMdInSplitDown);
-        markdownPreviewTopOnOpen.setSelected(st.getState().markdownPreviewTopOnOpen);
+        markdownLayoutCombo.setSelectedIndex(markdownLayoutIndex(st.getMarkdownOpenLayout()));
         sameNameFileCopyContent.setSelected(st.getState().sameNameFileCopyContent);
         model.setRowCount(0);
         for (MySettings.BindingDef d : st.getState().bindings) {
@@ -220,6 +233,26 @@ public final class MyConfigurable implements Configurable {
             ruleModel.addRow(new Object[]{r.label, r.suffix, r.template, r.copyContent});
         }
         modified = false;
+    }
+
+    private static int markdownLayoutIndex(String layout) {
+        if (MySettings.MARKDOWN_LAYOUT_PREVIEW_TOP.equals(layout)) {
+            return 1;
+        }
+        if (MySettings.MARKDOWN_LAYOUT_NONE.equals(layout)) {
+            return 2;
+        }
+        return 0;
+    }
+
+    private static String markdownLayoutValue(int index) {
+        if (index == 1) {
+            return MySettings.MARKDOWN_LAYOUT_PREVIEW_TOP;
+        }
+        if (index == 2) {
+            return MySettings.MARKDOWN_LAYOUT_NONE;
+        }
+        return MySettings.MARKDOWN_LAYOUT_EDITOR_ONLY;
     }
 
     private static String str(Object o) {
