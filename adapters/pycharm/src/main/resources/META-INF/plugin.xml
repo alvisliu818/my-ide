@@ -57,6 +57,10 @@
         <!-- 代码注释与 Python docstring/字符串里的 toc 跳转链接：子范围引用，Ctrl 悬停只高亮链接本身 -->
         <psi.referenceContributor implementation="local.autoclaw.mypycharm.toc.MyTocCodeLinkReferenceContributor"
                                   order="first"/>
+        <!-- 代码注释/docstring 里的 toc 链接常驻显示为超链接下划线，和 Markdown 链接一致 -->
+        <annotator language=""
+                   implementationClass="local.autoclaw.mypycharm.toc.MyTocLinkAnnotator"
+                   order="first"/>
         <gotoDeclarationHandler implementation="local.autoclaw.mypycharm.toc.MyTocLinkGotoDeclarationHandler"
                                 order="first"/>
         <lang.inspectionSuppressor language="Markdown"
