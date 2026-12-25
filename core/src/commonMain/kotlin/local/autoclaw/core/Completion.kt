@@ -50,3 +50,92 @@ fun trailingWordLen(rest: String): Int {
     }
     return n
 }
+
+/** `[[` 内的查询：可带 `路径:` 成员后缀（文件内函数/类/变量/行号）。 */
+@JsExport
+data class WikiTarget(
+    val pathPart: String,
+    val memberPart: String,
+    val hasMember: Boolean,
+    val dirPart: String?,
+)
+
+@JsExport
+fun parseWikiTarget(query: String): WikiTarget {
+    val colon = query.indexOf(':')
+    val pathPart = if (colon >= 0) query.substring(0, colon) else query
+    val memberPart = if (colon >= 0) query.substring(colon + 1) else ""
+    val dirPart = if (colon >= 0) null else relDirPart(pathPart)
+    return WikiTarget(pathPart, memberPart, colon >= 0, dirPart)
+}
+
+/** 轻量 Python 符号（供 VS Code 补全与测试共用；PyCharm 侧用 PSI 精确解析）。 */
+@JsExport
+data class CodeSymbol(val name: String, val kind: String, val line: Int, val preview: String)
+
+private val PY_DEF = Regex("""^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)""")
+private val PY_CLASS = Regex("""^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)""")
+private val PY_LOOP = Regex("""^\s*(?:async\s+)?(?:for|while)\b""")
+private val PY_VAR = Regex("""^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]+)?=(?!=)""")
+private val PY_KEYWORDS = setOf(
+    "if", "else", "elif", "for", "while", "with", "def", "class", "return", "import", "from", "as",
+    "try", "except", "finally", "raise", "pass", "break", "continue", "yield", "lambda", "global",
+    "nonlocal", "del", "assert", "not", "and", "or", "in", "is", "None", "True", "False", "async",
+    "await",
+)
+
+@JsExport
+fun scanPythonSymbols(text: String): Array<CodeSymbol> {
+    val out = ArrayList<CodeSymbol>()
+    val seen = HashSet<String>()
+    var triple: String? = null
+    val lines = text.split("\n")
+    for ((idx, raw) in lines.withIndex()) {
+        val line = raw.trimEnd('\r')
+        val trimmed = line.trim()
+        if (triple != null) {
+            if (line.contains(triple)) {
+                triple = null
+            }
+            continue
+        }
+        if (trimmed.startsWith("\"\"\"") || trimmed.startsWith("'''")) {
+            val q = if (trimmed.startsWith("\"\"\"")) "\"\"\"" else "'''"
+            val rest = trimmed.substring(3)
+            if (!rest.contains(q)) {
+                triple = q
+                continue
+            }
+            continue
+        }
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+            continue
+        }
+        var name = ""
+        var kind = ""
+        if (PY_LOOP.containsMatchIn(line)) {
+            name = (idx + 1).toString()
+            kind = "loop"
+        } else {
+            for ((re, k) in listOf(PY_DEF to "function", PY_CLASS to "class", PY_VAR to "variable")) {
+                val m = re.find(line)
+                if (m != null) {
+                    val candidate = m.groupValues[1]
+                    if (k != "variable" || !PY_KEYWORDS.contains(candidate)) {
+                        name = candidate
+                        kind = k
+                        break
+                    }
+                }
+            }
+        }
+        if (name.isEmpty()) {
+            continue
+        }
+        if (!seen.add("$kind:$name")) {
+            continue
+        }
+        out.add(CodeSymbol(name, kind, idx + 1, trimmed.take(120)))
+    }
+    return out.toTypedArray()
+}

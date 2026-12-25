@@ -77,7 +77,21 @@ assert.equal(core.relDirPart('../a/b/'), '../a/b/');
 assert.equal(core.relDirPart('src/ma'), null);
 assert.equal(core.trailingWordLen('abc]])'), 3);
 assert.equal(core.trailingWordLen('abc def'), 3);
-console.log('✓ 补全上下文判定正确');
+const mt = core.parseWikiTarget('src/app.py:ru');
+assert.equal(mt.pathPart, 'src/app.py');
+assert.equal(mt.memberPart, 'ru');
+assert.equal(mt.hasMember, true);
+assert.equal(core.parseWikiTarget('../a/b/').dirPart, '../a/b/');
+const scan = core.scanPythonSymbols(
+  'class Foo:\n    def bar(self):\n        for i in range(3):\n            x = i\nwhile x:\n    x -= 1\n',
+);
+const findSym = (name, line) => scan.find((s) => s.name === String(name) && s.line === line);
+assert.equal(findSym('Foo', 1)?.kind, 'class');
+assert.equal(findSym('bar', 2)?.kind, 'function');
+assert.equal(findSym('3', 3)?.kind, 'loop');
+assert.equal(findSym('5', 5)?.kind, 'loop');
+assert.equal(findSym('x', 4)?.kind, 'variable');
+console.log('✓ 补全上下文与 Python 符号/循环扫描正确');
 
 // 5) 新建同名其他文件：默认输入（base + 点号）与同名最小序号
 assert.equal(core.defaultSameNameInput('test.py'), 'test.');

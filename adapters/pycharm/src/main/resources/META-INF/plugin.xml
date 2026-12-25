@@ -6,7 +6,7 @@
     <description><![CDATA[
     <p>个人插件合集，功能对齐 vscode-my-vscode：</p>
     <ul>
-      <li>Python 文件里输入 <code>[[</code> 或 <code>./</code> 自动提示文件路径补全（类 Obsidian wiki-link，回车插入路径，目录带 / 尾巴）。</li>
+      <li>Markdown 和 Python（含注释/docstring）里输入 <code>[[</code> 自动弹出混排补全：同一列表提示文件夹、文件、函数、类、变量、for/while 循环与行号；输入路径前缀（如 <code>[[src/</code>）列出该路径下的文件和文件夹，输入 <code>[[路径:</code> 后混排列出文件内函数、类、变量、循环和行号；保留 <code>[[./</code> 与行首 <code>./</code> 相对路径补全（目录带 / 尾巴并自动继续下一级）。</li>
       <li>把 <code>.git</code> 外迁的分离 git 仓库（各根目录 <code>*-gl.sh</code> 包装脚本自动发现）绑定进版本控制：暂存 / 提交 / 推送 / 拉取 / 切分支 / 管理远程，提交面板直接可用。</li>
       <li>提交图表工具窗（<code>git log --graph</code> 渲染，双击提交查看文件差异）。</li>
       <li>右键「新建同名 MD 文件」。</li>
