@@ -120,7 +120,7 @@ public final class MyTocCompletionContributor extends CompletionContributor {
                 int end = tail;
                 while (end < doc.getTextLength()) {
                     char c = doc.getCharsSequence().charAt(end);
-                    if ((c >= '0' && c <= '9') || c == '.') {
+                    if ((c >= '0' && c <= '9') || c == '.' || c == '-') {
                         end++;
                     } else {
                         break;

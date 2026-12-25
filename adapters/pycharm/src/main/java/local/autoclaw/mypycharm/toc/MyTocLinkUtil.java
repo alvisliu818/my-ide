@@ -11,9 +11,9 @@ import java.util.regex.Pattern;
 /** TOC 跳转链接 `[节点名](toc:2.3)` 的文本解析。 */
 final class MyTocLinkUtil {
     private static final Pattern DEST_PATTERN =
-            Pattern.compile("^\\s*<?\\s*toc:(\\d+(?:\\.\\d+)*)\\s*>?\\s*$");
+            Pattern.compile("^\\s*<?\\s*toc:(-?\\d+(?:\\.-?\\d+)*)\\s*>?\\s*$");
     private static final Pattern LINK_PATTERN = Pattern.compile(
-            "\\[[^\\[\\]\\r\\n]+\\]\\(\\s*toc:(\\d+(?:\\.\\d+)*)\\s*\\)");
+            "\\[[^\\[\\]\\r\\n]+\\]\\(\\s*toc:(-?\\d+(?:\\.-?\\d+)*)\\s*\\)");
 
     record Destination(String path, int start, int end) {
     }

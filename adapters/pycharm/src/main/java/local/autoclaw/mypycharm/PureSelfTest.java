@@ -255,7 +255,7 @@ public final class PureSelfTest {
                 + "<!-- (toc:1.10:第十项) -->\n"
                 + "* (toc:1.9:第九项)\n"
                 + "x = 1  # (toc:2:常见问题) (toc:2.1:启动失败) (toc:2.1:重复的启动失败)\n"
-                + "# (toc:0:非法序号) (toc:1.a:非法位置) (toc:3:) (toc:4:   ) (toc:3.2:缺父节点)\n"
+                + "# (toc:-:非法序号) (toc:1.a:非法位置) (toc:3:) (toc:4:   ) (toc:3.2:缺父节点)\n"
                 + "# toc[9][旧语法不再识别]\n"
                 + "# 普通注释没有标记\n";
         TocMarker[] tocMarkers = TocKt.scanToc(tocText, "docs/demo.py");
@@ -492,11 +492,11 @@ public final class PureSelfTest {
                 "TOC 下移时重复位置两处标记都改写");
         eq(applyTocEdits(shiftDupText, TocKt.computeTocTextEdits(shiftDupText, shiftDupPlan.getChanges())),
                 "# (toc:1:A)\n# (toc:4:B)\n# (toc:4:B2)\n", "TOC 下移重复标记改写结果");
-        String inlineText = "x = 1  # (toc:1:A) (toc:2:B)\n# (toc:0:bad) (toc:3:C)\n";
+        String inlineText = "x = 1  # (toc:1:A) (toc:2:B)\n# (toc:-:bad) (toc:3:C)\n";
         TocNode[] inlineRoots = TocKt.buildTocTree(TocKt.scanToc(inlineText, "inline.py"));
         TocEditPlan inlinePlan = TocKt.editTocMoveBefore(inlineRoots, arr("3"), "1");
         eq(applyTocEdits(inlineText, TocKt.computeTocTextEdits(inlineText, inlinePlan.getChanges())),
-                "x = 1  # (toc:2:A) (toc:3:B)\n# (toc:0:bad) (toc:1:C)\n", "TOC 单行多标记同步改写");
+                "x = 1  # (toc:2:A) (toc:3:B)\n# (toc:-:bad) (toc:1:C)\n", "TOC 单行多标记同步改写");
         System.out.println("OK TOC 缩进/取消缩进/拖拽排序 + 自动改序号（环形/重复/占位/单行多标记）正确");
 
         // 10) Markdown 定义 (toc:2.3:节点名) + 跳转链接 [节点名](toc:2.3)：只有定义建树，链接只用于跳转与随序号改写
@@ -514,7 +514,7 @@ public final class PureSelfTest {
                 + "(toc:2.3:重复的定义)\n"
                 + "<!-- (toc:2.3:注释里的定义) [注释里的](toc:2.3) -->\n"
                 + "[总览](toc:1)\n"
-                + "(toc:3:   ) (toc:0:非法序号)\n";
+                + "(toc:3:   ) (toc:-:非法序号)\n";
         TocMarker[] mdMarkers = TocKt.scanToc(tocMd, "docs/demo.md");
         eq(mdMarkers.length, 4, "markdown 定义标记数（跳转链接与旧语法不建节点）");
         eq(mdMarkers[0].getPath(), "1", "markdown 定义位置");
@@ -566,7 +566,7 @@ public final class PureSelfTest {
                         + "(toc:1.1.1:重复的定义)\n"
                         + "<!-- (toc:2.3:注释里的定义) [注释里的](toc:2.3) -->\n"
                         + "[总览](toc:1)\n"
-                        + "(toc:3:   ) (toc:0:非法序号)\n",
+                        + "(toc:3:   ) (toc:-:非法序号)\n",
                 "markdown 自动改序号结果（定义与跳转链接同步改写；旧语法/代码/图片/注释内保持不变）");
         // 只在跳转链接引用节点、自身没有定义的文件，改序号时也要同步改写链接目标
         String onlyRefMd = "见 [见后置校验](toc:2.3)\n";
@@ -575,6 +575,55 @@ public final class PureSelfTest {
         eq(applyTocEdits(onlyRefMd, onlyRefEdits), "见 [见后置校验](toc:1.1.1)\n",
                 "只含跳转链接的文件自动改序号结果");
         System.out.println("OK Markdown 定义 (toc:2.3:节点名) 建树 + 跳转链接 [节点名](toc:2.3) 自动改序号正确");
+
+        // 11) TOC 序号支持 0 和负数（定义/跳转/排序/规范化/占位/下移/文本改写全链路）
+        String signedText = "(toc:-1:前导)\n"
+                + "(toc:0:起始)\n"
+                + "(toc:1:正文)\n"
+                + "(toc:1.0:子起始)\n"
+                + "(toc:1.-2:子前置)\n"
+                + "(toc:1.2:子正文)\n"
+                + "[前导](toc:-1)\n"
+                + "[子前置](toc:1.-2)\n"
+                + "(toc:00.-0:规范化)\n";
+        TocMarker[] signedMarkers = TocKt.scanToc(signedText, "docs/signed.md");
+        eq(signedMarkers.length, 7, "含 0 与负数的定义都识别（- 单独一段仍非法）");
+        eq(signedMarkers[0].getPath(), "-1", "负数顶层位置保留");
+        eq(signedMarkers[1].getPath(), "0", "零顶层位置保留");
+        eq(signedMarkers[4].getPath(), "1.-2", "负数子位置保留");
+        eq(signedMarkers[6].getPath(), "0.0", "0/负数前导零与 -0 规范化");
+        TocNode[] signedRoots = TocKt.buildTocTree(signedMarkers);
+        eq(signedRoots.length, 3, "含 0/负数的顶层节点数");
+        eq(signedRoots[0].getPath(), "-1", "负数排在 0 前面");
+        eq(signedRoots[1].getPath(), "0", "0 排在正数前面");
+        eq(signedRoots[1].getChildren()[0].getPath(), "0.0", "0 的子节点 0.0 保留");
+        eq(signedRoots[2].getPath(), "1", "正数 1 排第三");
+        TocNode signed1 = signedRoots[2];
+        eq(signed1.getChildren().length, 3, "1 下包含负数、0、正数子节点");
+        eq(signed1.getChildren()[0].getPath(), "1.-2", "子节点 -2 排最前");
+        eq(signed1.getChildren()[1].getPath(), "1.0", "子节点 0 排中间");
+        eq(signed1.getChildren()[2].getPath(), "1.2", "子节点 2 排最后");
+        TocTextEdit[] signedLinkEdits = TocKt.computeTocTextEditsForFile(signedText, "docs/signed.md",
+                new TocPathChange[]{new TocPathChange("-1", "3"), new TocPathChange("1.-2", "1.0")});
+        eq(signedLinkEdits.length, 4, "负数定义的链接与定义同步改写（共 4 处）");
+        eq(applyTocEdits(signedText, signedLinkEdits),
+                "(toc:3:前导)\n"
+                        + "(toc:0:起始)\n"
+                        + "(toc:1:正文)\n"
+                        + "(toc:1.0:子起始)\n"
+                        + "(toc:1.0:子前置)\n"
+                        + "(toc:1.2:子正文)\n"
+                        + "[前导](toc:3)\n"
+                        + "[子前置](toc:1.0)\n"
+                        + "(toc:00.-0:规范化)\n",
+                "含 0/负数的定义与跳转链接同步改写结果（未变化的保留原样）");
+        TocEditPlan signedShift = TocKt.editTocShiftDown(signedRoots, "0", 1);
+        check(signedShift.getChanged(), "0 位置节点也支持下移空号");
+        eq(signedShift.getRoots()[0].getPath(), "-1", "0 下移时负数前节点不变");
+        eq(signedShift.getRoots()[1].getPath(), "1", "0 下移 1 位变 1");
+        eq(signedShift.getRoots()[2].getPath(), "2", "正数 1 随下移变 2");
+        eq(signedShift.getRoots()[2].getChildren()[0].getPath(), "2.-2", "正数节点下负数子序号同步改前缀");
+        System.out.println("OK TOC 序号支持 0 与负数（解析/排序/规范化/链接改写/下移）正确");
 
         if (failures > 0) {
             System.out.println(failures + " 项断言失败");

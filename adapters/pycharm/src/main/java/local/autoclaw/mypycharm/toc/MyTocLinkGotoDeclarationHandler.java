@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  */
 public final class MyTocLinkGotoDeclarationHandler implements GotoDeclarationHandler {
     private static final Pattern LINK_PATTERN = Pattern.compile(
-            "\\[[^\\[\\]\\r\\n]+\\]\\(\\s*toc:(\\d+(?:\\.\\d+)*)\\s*\\)");
+            "\\[[^\\[\\]\\r\\n]+\\]\\(\\s*toc:(-?\\d+(?:\\.-?\\d+)*)\\s*\\)");
 
     @Override
     @Nullable

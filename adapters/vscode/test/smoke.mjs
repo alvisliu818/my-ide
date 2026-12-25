@@ -212,7 +212,7 @@ const tocText =
   '<!-- (toc:1.10:第十项) -->\n' +
   '* (toc:1.9:第九项)\n' +
   'x = 1  # (toc:2:常见问题) (toc:2.1:启动失败) (toc:2.1:重复的启动失败)\n' +
-  '# (toc:0:非法序号) (toc:1.a:非法位置) (toc:3:) (toc:4:   ) (toc:3.2:缺父节点)\n' +
+  '# (toc:-:非法序号) (toc:1.a:非法位置) (toc:3:) (toc:4:   ) (toc:3.2:缺父节点)\n' +
   '# toc[9][旧语法不再识别]\n' +
   '# 普通注释没有标记\n';
 const tocMarkers = core.scanToc(tocText, 'docs/demo.py');
@@ -425,12 +425,12 @@ assert.equal(shiftDupPlan.roots[1].occurrences.length, 2);
 const shiftDupEdits = core.computeTocTextEdits(shiftDupText, shiftDupPlan.changes);
 assert.equal(shiftDupEdits.length, 2);
 assert.equal(applyTocEdits(shiftDupText, shiftDupEdits), '# (toc:1:A)\n# (toc:4:B)\n# (toc:4:B2)\n');
-const inlineText = 'x = 1  # (toc:1:A) (toc:2:B)\n# (toc:0:bad) (toc:3:C)\n';
+const inlineText = 'x = 1  # (toc:1:A) (toc:2:B)\n# (toc:-:bad) (toc:3:C)\n';
 const inlineRoots = core.buildTocTree(core.scanToc(inlineText, 'inline.py'));
 const inlinePlan = core.editTocMoveBefore(inlineRoots, ['3'], '1');
 assert.equal(
   applyTocEdits(inlineText, core.computeTocTextEdits(inlineText, inlinePlan.changes)),
-  'x = 1  # (toc:2:A) (toc:3:B)\n# (toc:0:bad) (toc:1:C)\n',
+  'x = 1  # (toc:2:A) (toc:3:B)\n# (toc:-:bad) (toc:1:C)\n',
 );
 // HTML 文档里的源码片段（<pre> 内）不是注释，不能算 toc 标记，也不能被改写
 const htmlDoc = '<html>\n<pre>\n  (toc:1:入口) toc[9][旧语法]\n</pre>\n<!-- (toc:2:说明) -->\n</html>\n';
@@ -467,7 +467,7 @@ const tocMd =
   '(toc:2.3:重复的定义)\n' +
   '<!-- (toc:2.3:注释里的定义) [注释里的](toc:2.3) -->\n' +
   '[总览](toc:1)\n' +
-  '(toc:3:   ) (toc:0:非法序号)\n';
+  '(toc:3:   ) (toc:-:非法序号)\n';
 const mdMarkers = core.scanToc(tocMd, 'docs/demo.md');
 assert.equal(mdMarkers.length, 4);
 assert.equal(mdMarkers[0].path, '1');
@@ -519,7 +519,7 @@ assert.equal(
     '(toc:1.1.1:重复的定义)\n' +
     '<!-- (toc:2.3:注释里的定义) [注释里的](toc:2.3) -->\n' +
     '[总览](toc:1)\n' +
-    '(toc:3:   ) (toc:0:非法序号)\n',
+    '(toc:3:   ) (toc:-:非法序号)\n',
 );
 // 只含跳转链接、没有定义的文件，改序号时也要同步改写链接目标
 const onlyRefMd = '见 [见后置校验](toc:2.3)\n';
@@ -527,5 +527,50 @@ const onlyRefEdits = core.computeTocTextEditsForFile(onlyRefMd, 'docs/ref.md', m
 assert.equal(onlyRefEdits.length, 1);
 assert.equal(applyTocEdits(onlyRefMd, onlyRefEdits), '见 [见后置校验](toc:1.1.1)\n');
 console.log('✓ Markdown 定义 (toc:2.3:节点名) 建树 + 跳转链接 [节点名](toc:2.3) 自动改序号正确');
+
+// 11) TOC 序号支持 0 和负数（定义/跳转/排序/规范化/占位/下移/文本改写全链路）
+const signedText =
+  '(toc:-1:前导)\n' +
+  '(toc:0:起始)\n' +
+  '(toc:1:正文)\n' +
+  '(toc:1.0:子起始)\n' +
+  '(toc:1.-2:子前置)\n' +
+  '(toc:1.2:子正文)\n' +
+  '[前导](toc:-1)\n' +
+  '[子前置](toc:1.-2)\n' +
+  '(toc:00.-0:规范化)\n';
+const signedMarkers = core.scanToc(signedText, 'docs/signed.md');
+assert.equal(signedMarkers.length, 7, '含 0 与负数的定义都识别（- 单独一段仍非法）');
+assert.equal(signedMarkers[0].path, '-1');
+assert.equal(signedMarkers[1].path, '0');
+assert.equal(signedMarkers[4].path, '1.-2');
+assert.equal(signedMarkers[6].path, '0.0', '0/负数前导零与 -0 规范化');
+const signedRoots = core.buildTocTree(signedMarkers);
+assert.equal(signedRoots.length, 3);
+assert.deepEqual(signedRoots.map((n) => n.path), ['-1', '0', '1'], '同层按整数大小排序');
+assert.equal(signedRoots[1].children[0].path, '0.0');
+assert.deepEqual(signedRoots[2].children.map((n) => n.path), ['1.-2', '1.0', '1.2']);
+const signedLinkEdits = core.computeTocTextEditsForFile(signedText, 'docs/signed.md', [
+  { oldPath: '-1', newPath: '3' },
+  { oldPath: '1.-2', newPath: '1.0' },
+]);
+assert.equal(signedLinkEdits.length, 4, '负数定义的链接与定义同步改写（共 4 处）');
+assert.equal(
+  applyTocEdits(signedText, signedLinkEdits),
+  '(toc:3:前导)\n' +
+    '(toc:0:起始)\n' +
+    '(toc:1:正文)\n' +
+    '(toc:1.0:子起始)\n' +
+    '(toc:1.0:子前置)\n' +
+    '(toc:1.2:子正文)\n' +
+    '[前导](toc:3)\n' +
+    '[子前置](toc:1.0)\n' +
+    '(toc:00.-0:规范化)\n',
+);
+const signedShift = core.editTocShiftDown(signedRoots, '0', 1);
+assert.equal(signedShift.changed, true);
+assert.deepEqual(signedShift.roots.map((n) => n.path), ['-1', '1', '2']);
+assert.deepEqual(signedShift.roots[2].children.map((n) => n.path), ['2.-2', '2.0', '2.2']);
+console.log('✓ TOC 序号支持 0 与负数（解析/排序/规范化/链接改写/下移）正确');
 
 console.log('全部冒烟测试通过');
