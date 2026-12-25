@@ -14,7 +14,7 @@ import {
 } from './pure';
 import { registerPathCompletions } from './completion';
 import { GraphProvider, openCommit as graphOpenCommit } from './graph';
-import { TocProvider } from './toc';
+import { TocDocumentLinkProvider, TocProvider } from './toc';
 import { installMarkdownPreviewTop, layoutMarkdownPreviewTop } from './markdown';
 
 type RepoBag = { repo?: BindingRepo; entries: { entry: StatusEntry; group: string }[] };
@@ -49,6 +49,11 @@ export function activate(ctx: vscode.ExtensionContext): void {
   });
   toc.attachView(tocView);
   ctx.subscriptions.push(tocView);
+  const tocLinks = new TocDocumentLinkProvider(toc);
+  ctx.subscriptions.push(
+    tocLinks,
+    vscode.languages.registerDocumentLinkProvider({ scheme: 'file' }, tocLinks),
+  );
   let tocTimer: NodeJS.Timeout | undefined;
   const refreshTocSoon = (delay = 800): void => {
     if (tocTimer) {
@@ -462,9 +467,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
   // —— TOC 大纲跳转树 ——
 
   reg('myVscode.tocRefresh', () => toc.refresh());
-  reg('myVscode.tocOpen', async (file: unknown, line: unknown) => {
+  reg('myVscode.tocOpen', async (file: unknown, line: unknown, preserveFocus?: unknown) => {
     if (typeof file === 'string') {
-      await toc.open(file, typeof line === 'number' ? line : 1);
+      await toc.open(file, typeof line === 'number' ? line : 1, preserveFocus !== false);
     }
   });
   reg('myVscode.tocIndent', (arg, selected) => toc.editSelected('indent', arg, selected).catch(errBox));

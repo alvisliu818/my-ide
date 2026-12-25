@@ -269,8 +269,8 @@ export class TocProvider
     return it;
   }
 
-  /** 打开标记所在文件并定位到对应行（不抢树焦点，点击跳转后仍可继续 Tab/Shift+Tab/拖拽）。 */
-  async open(file: string, line: number): Promise<void> {
+  /** 打开标记所在文件并定位到对应行；preserveFocus=true 时不抢树焦点（树节点跳转），false 用于编辑器内链接跳转。 */
+  async open(file: string, line: number, preserveFocus = true): Promise<void> {
     const uri = this.uris.get(file) ?? this.fallbackUri(file);
     if (!uri) {
       void vscode.window.showWarningMessage(`My VS Code：找不到 TOC 标记所在文件 ${file}（请点刷新）`);
@@ -278,7 +278,7 @@ export class TocProvider
     }
     try {
       const doc = await vscode.workspace.openTextDocument(uri);
-      const ed = await vscode.window.showTextDocument(doc, { preview: false, preserveFocus: true });
+      const ed = await vscode.window.showTextDocument(doc, { preview: false, preserveFocus });
       const ln = Math.min(Math.max(0, line - 1), Math.max(0, doc.lineCount - 1));
       const pos = new vscode.Position(ln, 0);
       ed.selection = new vscode.Selection(pos, pos);
@@ -288,6 +288,19 @@ export class TocProvider
         `My VS Code：打开 ${file} 失败：${String((e as Error)?.message ?? e)}`,
       );
     }
+  }
+
+  /** 按位置号查找当前扫描结果里的定义（用于代码注释里的跳转链接）。 */
+  resolveDefinition(tocPath: string): { file: string; line: number; title: string } | undefined {
+    const stack = [...(this.treeRoots ?? [])];
+    while (stack.length) {
+      const n = stack.pop() as TocNode;
+      if (n.path === tocPath && !n.placeholder && n.file) {
+        return { file: n.file, line: n.line, title: n.title };
+      }
+      stack.push(...n.children);
+    }
+    return undefined;
   }
 
   // —— 编辑：缩进 / 取消缩进 / 拖拽排序，自动改写所有受影响的 toc 序号 ——
@@ -506,6 +519,65 @@ export class TocProvider
     }
     return undefined;
   }
+}
+
+/** 代码注释里的跳转链接 `[节点名](toc:2.3)`：Ctrl+Click 直接跳到定义所在文件对应行。 */
+export class TocDocumentLinkProvider implements vscode.DocumentLinkProvider, vscode.Disposable {
+  private static readonly LINK_RE = /\[[^\[\]\r\n]+\]\(\s*toc:(\d+(?:\.\d+)*)\s*\)/g;
+
+  constructor(private readonly toc: TocProvider) {}
+
+  dispose(): void {}
+
+  async provideDocumentLinks(
+    document: vscode.TextDocument,
+    token: vscode.CancellationToken,
+  ): Promise<vscode.DocumentLink[]> {
+    // Markdown 走自带链接能力；这里负责代码注释（Python/Java/JS/Go 等）里的跳转链接
+    if (document.languageId === 'markdown' || /\.(md|markdown|mdx)$/i.test(document.uri.path)) {
+      return [];
+    }
+    const text = document.getText();
+    if (!text.includes('toc:')) {
+      return [];
+    }
+    await this.toc.ready();
+    if (token.isCancellationRequested) {
+      return [];
+    }
+    const links: vscode.DocumentLink[] = [];
+    const re = TocDocumentLinkProvider.LINK_RE;
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      // Markdown 图片语法 `![alt](toc:1)` 不算跳转链接
+      if (m.index > 0 && text[m.index - 1] === '!') {
+        continue;
+      }
+      const tocPath = normalizeTocPath(m[1]);
+      const target = this.toc.resolveDefinition(tocPath);
+      if (!target) {
+        continue;
+      }
+      const start = document.positionAt(m.index);
+      const end = document.positionAt(m.index + m[0].length);
+      const args = encodeURIComponent(JSON.stringify([target.file, target.line, false]));
+      const link = new vscode.DocumentLink(
+        new vscode.Range(start, end),
+        vscode.Uri.parse(`command:myVscode.tocOpen?${args}`),
+      );
+      link.tooltip = `跳到 TOC ${tocPath}：${target.file}:${target.line}`;
+      links.push(link);
+    }
+    return links;
+  }
+}
+
+function normalizeTocPath(raw: string): string {
+  return raw
+    .split('.')
+    .map((s) => String(Number(s)))
+    .join('.');
 }
 
 /** 相对工作区根目录的 POSIX 路径；多根工作区加 `<文件夹名>/` 前缀区分。 */
