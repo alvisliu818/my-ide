@@ -4,6 +4,7 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ProjectRootManager;
+import com.intellij.openapi.vfs.VFileProperty;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiFile;
@@ -23,7 +24,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -38,6 +41,7 @@ final class WorkspaceCompletionIndex {
     private static final int MAX_DIRS = 800;
     private static final int MAX_FILES = 2000;
     private static final int MAX_SYMBOLS = 2500;
+    private static final int MAX_DIR_FILES = 200;
     private static final long SYMBOL_CACHE_MS = 900;
 
     static final class DirEntry {
@@ -168,7 +172,8 @@ final class WorkspaceCompletionIndex {
         return out;
     }
 
-    static VirtualFile resolveTargetFile(Project project, PsiFile originalFile, String pathPart) {
+    /** 解析路径为文件或目录（目录也会返回）。 */
+    static VirtualFile resolveTargetPath(Project project, PsiFile originalFile, String pathPart) {
         if (pathPart == null) {
             return null;
         }
@@ -197,15 +202,59 @@ final class WorkspaceCompletionIndex {
                     return null;
                 }
             }
-            return cur != null && !cur.isDirectory() ? cur : null;
+            return cur;
+        }
+        String lookup = p;
+        while (lookup.endsWith("/") && lookup.length() > 1) {
+            lookup = lookup.substring(0, lookup.length() - 1);
         }
         for (VirtualFile root : contentRoots(project, originalFile)) {
-            VirtualFile vf = root.findFileByRelativePath(p);
-            if (vf != null && !vf.isDirectory()) {
+            VirtualFile vf = root.findFileByRelativePath(lookup);
+            if (vf != null) {
                 return vf;
             }
         }
         return null;
+    }
+
+    static VirtualFile resolveTargetFile(Project project, PsiFile originalFile, String pathPart) {
+        VirtualFile target = resolveTargetPath(project, originalFile, pathPart);
+        return target != null && !target.isDirectory() ? target : null;
+    }
+
+    /** 列出目录下（递归）的 Python 文件，按相对路径排序，最多 MAX_DIR_FILES 个。 */
+    static List<VirtualFile> pythonFilesUnder(VirtualFile dir) {
+        List<VirtualFile> out = new ArrayList<>();
+        if (dir == null || !dir.isDirectory()) {
+            return out;
+        }
+        ArrayDeque<VirtualFile> queue = new ArrayDeque<>();
+        queue.add(dir);
+        while (!queue.isEmpty() && out.size() < MAX_DIR_FILES) {
+            VirtualFile d = queue.removeFirst();
+            VirtualFile[] children = d.getChildren();
+            Arrays.sort(children, Comparator.comparing(VirtualFile::getName, String.CASE_INSENSITIVE_ORDER));
+            for (VirtualFile c : children) {
+                if (c.is(VFileProperty.SYMLINK)) {
+                    continue;
+                }
+                if (c.isDirectory()) {
+                    if (!EXCLUDE_DIRS.contains(c.getName())) {
+                        queue.addLast(c);
+                    }
+                    continue;
+                }
+                String ext = c.getExtension();
+                if (ext != null && PY_EXTS.contains(ext.toLowerCase(Locale.ROOT))) {
+                    out.add(c);
+                    if (out.size() >= MAX_DIR_FILES) {
+                        break;
+                    }
+                }
+            }
+        }
+        out.sort(Comparator.comparing(VirtualFile::getPath, String.CASE_INSENSITIVE_ORDER));
+        return out;
     }
 
     static List<SymbolEntry> fileSymbols(Project project, VirtualFile file) {

@@ -20,6 +20,7 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.patterns.PlatformPatterns;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
@@ -27,6 +28,7 @@ import com.intellij.util.ProcessingContext;
 import local.autoclaw.core.CompletionKt;
 import local.autoclaw.core.RelPathMatch;
 import local.autoclaw.core.WikiMatch;
+import local.autoclaw.core.WikiPathQuery;
 import local.autoclaw.core.WikiTarget;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -51,6 +53,7 @@ public final class MyCompletionContributor extends CompletionContributor {
     private static final Set<String> EXTS = Set.of("py", "pyw", "pyi");
     private static final Set<String> MD_EXTS = Set.of("md", "markdown", "mdx");
     private static final int MAX_LINES = 2000;
+    private static final int MAX_DIR_SYMBOLS = 2500;
 
     public MyCompletionContributor() {
         extend(CompletionType.BASIC, PlatformPatterns.psiElement(), new Provider());
@@ -72,6 +75,15 @@ public final class MyCompletionContributor extends CompletionContributor {
         public boolean relative;
         /** 相对模式的目录前缀（'.' / '..' / './a/'） */
         public String dirPart;
+        /** 相对目录过滤：mixed / files / dirs */
+        public String dirFilter = "mixed";
+        /** 过滤标记之后的搜索词 */
+        public String dirQuery = "";
+        /** 工作区路径过滤：mixed / files / dirs（`[[src/.`、`[[src//`） */
+        public boolean workspacePathFilter;
+        public String workspaceDirPart = "";
+        public String workspaceFilter = "mixed";
+        public String workspaceQuery = "";
         /** 是否处于 `路径:` 成员补全模式 */
         public boolean memberMode;
         /** `:` 之前的路径部分 */
@@ -111,10 +123,19 @@ public final class MyCompletionContributor extends CompletionContributor {
             c.memberQuery = target.getMemberPart();
             if (!c.memberMode) {
                 c.pathPart = query;
-                String dirPart = target.getDirPart();
-                if (dirPart != null) {
-                    c.relative = true;
-                    c.dirPart = dirPart;
+                WikiPathQuery pq = CompletionKt.parsePathQuery(query);
+                if (pq != null) {
+                    if (pq.getRelative()) {
+                        c.relative = true;
+                        c.dirPart = pq.getDirPart();
+                        c.dirFilter = pq.getMode();
+                        c.dirQuery = pq.getFilter();
+                    } else if (!"mixed".equals(pq.getMode())) {
+                        c.workspacePathFilter = true;
+                        c.workspaceDirPart = pq.getDirPart();
+                        c.workspaceFilter = pq.getMode();
+                        c.workspaceQuery = pq.getFilter();
+                    }
                 }
             }
             return c;
@@ -278,11 +299,24 @@ public final class MyCompletionContributor extends CompletionContributor {
         dirs.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         files.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         String prefix = dirPart.endsWith("/") ? dirPart : dirPart + "/";
-        for (File f : dirs) {
-            out.add(element(prefix + f.getName() + "/", "文件夹 · " + dir, AllIcons.Nodes.Folder, 2.0, ctx, true));
+        String fq = lower(ctx.dirQuery);
+        boolean filesOnly = "files".equals(ctx.dirFilter);
+        boolean dirsOnly = "dirs".equals(ctx.dirFilter);
+        if (!filesOnly) {
+            for (File f : dirs) {
+                if (!fq.isEmpty() && !lower(f.getName()).contains(fq)) {
+                    continue;
+                }
+                out.add(element(prefix + f.getName() + "/", "文件夹 · " + dir, AllIcons.Nodes.Folder, 2.0, ctx, true));
+            }
         }
-        for (File f : files) {
-            out.add(element(prefix + f.getName(), "文件 · " + dir, AllIcons.FileTypes.Any_type, 1.0, ctx, false));
+        if (!dirsOnly) {
+            for (File f : files) {
+                if (!fq.isEmpty() && !lower(f.getName()).contains(fq)) {
+                    continue;
+                }
+                out.add(element(prefix + f.getName(), "文件 · " + dir, AllIcons.FileTypes.Any_type, 1.0, ctx, false));
+            }
         }
         return out;
     }
@@ -290,32 +324,59 @@ public final class MyCompletionContributor extends CompletionContributor {
     private static void addTopItems(CompletionResultSet rs, Project project, PsiFile originalFile, Ctx ctx) {
         WorkspaceCompletionIndex.Entries entries = WorkspaceCompletionIndex.scanEntries(project, originalFile);
         String q = lower(ctx.query);
+        String scoreQ = ctx.workspacePathFilter ? lower(ctx.workspaceQuery) : q;
+        String pathPrefix = ctx.workspacePathFilter ? lower(ctx.workspaceDirPart) : "";
+        boolean filesOnly = ctx.workspacePathFilter && "files".equals(ctx.workspaceFilter);
+        boolean dirsOnly = ctx.workspacePathFilter && "dirs".equals(ctx.workspaceFilter);
         VirtualFile self = originalFile.getVirtualFile();
         Set<String> seen = new HashSet<>();
-        for (WorkspaceCompletionIndex.DirEntry d : entries.dirs) {
-            String target = d.rel;
-            if (!q.isEmpty() && !lower(target).contains(q)) {
-                continue;
+        if (!filesOnly) {
+            for (WorkspaceCompletionIndex.DirEntry d : entries.dirs) {
+                String target = d.rel;
+                if (ctx.workspacePathFilter) {
+                    String lt = lower(target);
+                    if (!lt.startsWith(pathPrefix) || lt.equals(pathPrefix)) {
+                        continue;
+                    }
+                    if (!scoreQ.isEmpty() && !lt.contains(scoreQ)) {
+                        continue;
+                    }
+                } else if (!q.isEmpty() && !lower(target).contains(q)) {
+                    continue;
+                }
+                if (!seen.add(target)) {
+                    continue;
+                }
+                double score = scoreTop(target, baseName(target.substring(0, target.length() - 1)), scoreQ);
+                rs.addElement(element(target, "文件夹 · " + d.abs, AllIcons.Nodes.Folder, score, ctx, true));
             }
-            if (!seen.add(target)) {
-                continue;
-            }
-            double score = scoreTop(target, baseName(target.substring(0, target.length() - 1)), q);
-            rs.addElement(element(target, "文件夹 · " + d.abs, AllIcons.Nodes.Folder, score, ctx, true));
         }
-        for (WorkspaceCompletionIndex.FileEntry f : entries.files) {
-            if (self != null && f.vf != null && f.vf.equals(self)) {
-                continue;
+        if (!dirsOnly) {
+            for (WorkspaceCompletionIndex.FileEntry f : entries.files) {
+                if (self != null && f.vf != null && f.vf.equals(self)) {
+                    continue;
+                }
+                String target = f.rel;
+                if (ctx.workspacePathFilter) {
+                    String lt = lower(target);
+                    if (!lt.startsWith(pathPrefix)) {
+                        continue;
+                    }
+                    if (!scoreQ.isEmpty() && !lt.contains(scoreQ)) {
+                        continue;
+                    }
+                } else if (!q.isEmpty() && !lower(target).contains(q)) {
+                    continue;
+                }
+                if (!seen.add(target)) {
+                    continue;
+                }
+                double score = scoreTop(target, baseName(target), scoreQ);
+                rs.addElement(element(target, "文件 · " + f.abs, AllIcons.FileTypes.Any_type, score, ctx, false));
             }
-            String target = f.rel;
-            if (!q.isEmpty() && !lower(target).contains(q)) {
-                continue;
-            }
-            if (!seen.add(target)) {
-                continue;
-            }
-            double score = scoreTop(target, baseName(target), q);
-            rs.addElement(element(target, "文件 · " + f.abs, AllIcons.FileTypes.Any_type, score, ctx, false));
+        }
+        if (ctx.workspacePathFilter) {
+            return;
         }
         for (WorkspaceCompletionIndex.SymbolEntry s : WorkspaceCompletionIndex.scanWorkspaceSymbols(project, originalFile, entries)) {
             String target = s.relPath + ":" + s.name;
@@ -340,10 +401,15 @@ public final class MyCompletionContributor extends CompletionContributor {
     }
 
     private static void addMemberItems(CompletionResultSet rs, Project project, PsiFile originalFile, Ctx ctx) {
-        VirtualFile file = WorkspaceCompletionIndex.resolveTargetFile(project, originalFile, ctx.pathPart);
-        if (file == null || file.isDirectory()) {
+        VirtualFile targetFile = WorkspaceCompletionIndex.resolveTargetPath(project, originalFile, ctx.pathPart);
+        if (targetFile == null) {
             return;
         }
+        if (targetFile.isDirectory()) {
+            addDirectoryMemberItems(rs, project, targetFile, ctx);
+            return;
+        }
+        VirtualFile file = targetFile;
         String path = ctx.pathPart;
         String mq = lower(ctx.memberQuery);
         Set<String> seen = new HashSet<>();
@@ -385,6 +451,110 @@ public final class MyCompletionContributor extends CompletionContributor {
             double score = mq.isEmpty() ? 1.0 : (noText.startsWith(mq) ? 5.0 : (noText.contains(mq) ? 3.5 : 2.5));
             String typeText = "行 " + no + (preview.isEmpty() ? "" : " · " + preview);
             rs.addElement(element(target, typeText, null, score, ctx, false, noText, preview));
+        }
+    }
+
+    private static String dirLinkPrefix(String pathPart) {
+        String p = pathPart == null ? "" : pathPart.trim().replace('\\', '/');
+        if (p.isEmpty() || ".".equals(p)) {
+            return "./";
+        }
+        if ("..".equals(p)) {
+            return "../";
+        }
+        return p.endsWith("/") ? p : p + "/";
+    }
+
+    /** 目录路径的成员补全：递归列出目录下 Python 文件的成员与行号，目标带相对路径。 */
+    private static void addDirectoryMemberItems(CompletionResultSet rs, Project project, VirtualFile dir, Ctx ctx) {
+        List<VirtualFile> files = WorkspaceCompletionIndex.pythonFilesUnder(dir);
+        if (files.isEmpty()) {
+            return;
+        }
+        String linkPrefix = dirLinkPrefix(ctx.pathPart);
+        String mq = lower(ctx.memberQuery);
+        Set<String> seen = new HashSet<>();
+        int symbolCount = 0;
+        for (VirtualFile vf : files) {
+            if (symbolCount >= MAX_DIR_SYMBOLS) {
+                break;
+            }
+            String rel = VfsUtilCore.getRelativePath(vf, dir, '/');
+            if (rel == null) {
+                rel = vf.getName();
+            }
+            String fileLink = linkPrefix + rel;
+            for (WorkspaceCompletionIndex.SymbolEntry s : WorkspaceCompletionIndex.fileSymbols(project, vf)) {
+                if (symbolCount >= MAX_DIR_SYMBOLS) {
+                    break;
+                }
+                boolean previewHit = "loop".equals(s.kind) && !s.preview.isEmpty() && lower(s.preview).contains(mq);
+                if (!mq.isEmpty() && !lower(s.name).contains(mq) && !previewHit && !lower(rel).contains(mq)) {
+                    continue;
+                }
+                String target = fileLink + ":" + s.name;
+                if (!seen.add(target)) {
+                    continue;
+                }
+                symbolCount++;
+                double score = scoreMember(s.name, ctx.memberQuery);
+                if (previewHit && score < 2.5) {
+                    score = 2.5;
+                }
+                String typeText = WorkspaceCompletionIndex.kindLabel(s.kind) + " · " + fileLink + " · 行 " + s.line;
+                if ("loop".equals(s.kind) && !s.preview.isEmpty()) {
+                    typeText += " · " + s.preview;
+                }
+                rs.addElement(element(target, typeText, symbolIcon(s.kind), score, ctx, false, s.name, s.preview, rel));
+            }
+        }
+        int totalLines = 0;
+        List<List<String>> allLines = new ArrayList<>();
+        List<String> rels = new ArrayList<>();
+        int maxLineCount = 0;
+        for (VirtualFile vf : files) {
+            String rel = VfsUtilCore.getRelativePath(vf, dir, '/');
+            if (rel == null) {
+                rel = vf.getName();
+            }
+            rels.add(rel);
+            List<String> lines = WorkspaceCompletionIndex.fileLines(project, vf);
+            allLines.add(lines);
+            if (lines.size() > maxLineCount) {
+                maxLineCount = lines.size();
+            }
+        }
+        // 按行号轮询所有文件：先每个文件第 1 行、再第 2 行……保证每个文件的行号都能出现
+        outer:
+        for (int li = 0; li < maxLineCount && totalLines < MAX_LINES; li++) {
+            for (int fi = 0; fi < files.size(); fi++) {
+                List<String> lines = allLines.get(fi);
+                if (li >= lines.size()) {
+                    continue;
+                }
+                String rel = rels.get(fi);
+                String fileLink = linkPrefix + rel;
+                int no = li + 1;
+                String preview = lines.get(li).trim().replace('\t', ' ');
+                if (preview.length() > 90) {
+                    preview = preview.substring(0, 90) + "…";
+                }
+                String noText = String.valueOf(no);
+                if (!mq.isEmpty() && !noText.contains(mq) && !lower(preview).contains(mq) && !lower(rel).contains(mq)) {
+                    continue;
+                }
+                String target = fileLink + ":" + noText;
+                if (!seen.add(target)) {
+                    continue;
+                }
+                totalLines++;
+                double score = mq.isEmpty() ? 1.0 : (noText.startsWith(mq) ? 5.0 : (noText.contains(mq) ? 3.5 : 2.5));
+                String typeText = "行 " + no + " · " + fileLink + (preview.isEmpty() ? "" : " · " + preview);
+                rs.addElement(element(target, typeText, null, score, ctx, false, noText, preview, rel));
+                if (totalLines >= MAX_LINES) {
+                    break outer;
+                }
+            }
         }
     }
 
@@ -502,10 +672,16 @@ public final class MyCompletionContributor extends CompletionContributor {
      */
     private static final class WikiMatcher extends PrefixMatcher {
         private final WikiTarget target;
+        private final WikiPathQuery pathQuery;
 
         WikiMatcher(String prefix) {
             super(prefix == null ? "" : prefix);
             target = CompletionKt.parseWikiTarget(getPrefix());
+            pathQuery = CompletionKt.parsePathQuery(getPrefix());
+        }
+
+        private boolean isPathFilterMode() {
+            return pathQuery != null && !"mixed".equals(pathQuery.getMode());
         }
 
         @Override
@@ -513,6 +689,10 @@ public final class MyCompletionContributor extends CompletionContributor {
             if (target.getHasMember()) {
                 String mq = lower(target.getMemberPart());
                 return mq.isEmpty() || lower(name).contains(mq);
+            }
+            if (isPathFilterMode()) {
+                String fq = lower(pathQuery.getFilter());
+                return fq.isEmpty() || lower(name).contains(fq);
             }
             String q = lower(getPrefix());
             return q.isEmpty() || lower(name).contains(q);
@@ -530,6 +710,18 @@ public final class MyCompletionContributor extends CompletionContributor {
                         continue;
                     }
                     if (lower(s).contains(mq)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            if (isPathFilterMode()) {
+                String fq = lower(pathQuery.getFilter());
+                if (fq.isEmpty()) {
+                    return true;
+                }
+                for (String s : element.getAllLookupStrings()) {
+                    if (lower(s).contains(fq)) {
                         return true;
                     }
                 }

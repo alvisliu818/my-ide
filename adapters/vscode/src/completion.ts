@@ -3,8 +3,8 @@ import * as path from 'path';
 import {
   findWikiPrefix,
   matchRelPath,
+  parsePathQuery,
   parseWikiTarget,
-  relDirPart,
   scanPythonSymbols,
   trailingWordLen,
 } from './pure';
@@ -16,6 +16,7 @@ const MAX_DIRS = 800;
 const MAX_FILES = 2000;
 const MAX_SYMBOLS = 2500;
 const MAX_LINES = 2000;
+const MAX_DIR_FILES = 200;
 const INDEX_CACHE_MS = 900;
 
 type PathEntry = { rel: string; abs: string };
@@ -228,19 +229,11 @@ async function getWorkspaceIndex(
   return promise;
 }
 
-async function isExistingFile(abs: string): Promise<boolean> {
-  try {
-    const stat = await vscode.workspace.fs.stat(vscode.Uri.file(abs));
-    return (stat.type & vscode.FileType.File) !== 0;
-  } catch {
-    return false;
-  }
-}
 
-async function resolveTargetFile(
+async function resolveTargetPath(
   document: vscode.TextDocument,
   pathPart: string,
-): Promise<string | null> {
+): Promise<{ abs: string; isDir: boolean } | null> {
   const p = (pathPart ?? '').trim().replace(/\\/g, '/');
   if (!p) {
     return null;
@@ -262,11 +255,182 @@ async function resolveTargetFile(
     }
   }
   for (const abs of candidates) {
-    if (await isExistingFile(abs)) {
-      return abs;
+    try {
+      const st = await vscode.workspace.fs.stat(vscode.Uri.file(abs));
+      if ((st.type & vscode.FileType.File) !== 0) {
+        return { abs, isDir: false };
+      }
+      if ((st.type & vscode.FileType.Directory) !== 0) {
+        return { abs, isDir: true };
+      }
+    } catch {
+      // 继续尝试下一个候选
     }
   }
   return null;
+}
+
+function dirLinkPrefix(pathPart: string): string {
+  const p = (pathPart ?? '').trim().replace(/\\/g, '/');
+  if (!p || p === '.') {
+    return './';
+  }
+  if (p === '..') {
+    return '../';
+  }
+  return p.endsWith('/') ? p : `${p}/`;
+}
+
+/** 递归收集目录下的 Python 文件（排除常见构建/环境目录，按路径排序）。 */
+async function walkPythonFiles(
+  root: string,
+  token: vscode.CancellationToken,
+): Promise<string[]> {
+  const out: string[] = [];
+  const queue: string[] = [root];
+  while (queue.length > 0 && out.length < MAX_DIR_FILES && !token.isCancellationRequested) {
+    const dir = queue.shift()!;
+    let entries: [string, vscode.FileType][];
+    try {
+      entries = await vscode.workspace.fs.readDirectory(vscode.Uri.file(dir));
+    } catch {
+      continue;
+    }
+    entries.sort((a, b) => a[0].localeCompare(b[0]));
+    for (const [name, type] of entries) {
+      if (type & vscode.FileType.SymbolicLink) {
+        continue;
+      }
+      const abs = path.join(dir, name);
+      if (type & vscode.FileType.Directory) {
+        if (!EXCLUDE_DIRS.has(name)) {
+          queue.push(abs);
+        }
+      } else if (type & vscode.FileType.File) {
+        if (PY_EXTS.has(path.extname(name).toLowerCase())) {
+          out.push(abs);
+          if (out.length >= MAX_DIR_FILES) {
+            break;
+          }
+        }
+      }
+    }
+  }
+  return out.sort((a, b) => lower(a).localeCompare(lower(b)));
+}
+
+/** 目录路径的成员补全：递归列出目录下 Python 文件里的成员与行号，目标带相对路径。 */
+async function directoryMemberItems(
+  dirAbs: string,
+  pathPart: string,
+  memberPart: string,
+  replaceRange: vscode.Range,
+  typedQuery: string,
+  token: vscode.CancellationToken,
+): Promise<vscode.CompletionItem[]> {
+  const absFiles = await walkPythonFiles(dirAbs, token);
+  const prefix = dirLinkPrefix(pathPart);
+  const mq = lower(memberPart);
+  const items: vscode.CompletionItem[] = [];
+  const seen = new Set<string>();
+  const files: { rel: string; text: string }[] = [];
+  for (const abs of absFiles) {
+    if (token.isCancellationRequested) {
+      break;
+    }
+    const rel = path.relative(dirAbs, abs).split(path.sep).join('/');
+    files.push({ rel, text: await readText(abs) });
+  }
+
+  let symbolCount = 0;
+  for (const f of files) {
+    if (symbolCount >= MAX_SYMBOLS || token.isCancellationRequested) {
+      break;
+    }
+    const fileLink = `${prefix}${f.rel}`;
+    const symbols = scanPythonSymbols(f.text) as SymEntry[];
+    for (const s of symbols) {
+      if (symbolCount >= MAX_SYMBOLS) {
+        break;
+      }
+      const preview = s.preview ?? '';
+      const isLoop = s.kind === 'loop';
+      if (
+        mq &&
+        !lower(s.name).includes(mq) &&
+        !(isLoop && lower(preview).includes(mq)) &&
+        !lower(f.rel).includes(mq)
+      ) {
+        continue;
+      }
+      const target = `${fileLink}:${s.name}`;
+      if (seen.has(target)) {
+        continue;
+      }
+      seen.add(target);
+      symbolCount++;
+      const rank = memberRank(mq, s.name);
+      const detail = `${kindLabel(s.kind)} · ${fileLink} · 行 ${s.line}${isLoop && preview ? ` · ${preview}` : ''}`;
+      items.push(
+        makeItem(
+          target,
+          replaceRange,
+          symbolKind(s.kind),
+          detail,
+          `${rank}${target.toLowerCase()}`,
+          undefined,
+          typedQuery,
+        ),
+      );
+    }
+  }
+
+  let totalLines = 0;
+  const allLines = files.map((f) => f.text.split('\n'));
+  const maxLineCount = allLines.reduce((m, lines) => Math.max(m, lines.length), 0);
+  // 按行号轮询所有文件：先每个文件第 1 行、再第 2 行……保证每个文件的行号都能出现
+  outer: for (let li = 0; li < maxLineCount && totalLines < MAX_LINES; li++) {
+    for (let fi = 0; fi < files.length; fi++) {
+      const lines = allLines[fi];
+      if (li >= lines.length) {
+        continue;
+      }
+      if (token.isCancellationRequested) {
+        break outer;
+      }
+      const rel = files[fi].rel;
+      const fileLink = `${prefix}${rel}`;
+      const no = li + 1;
+      const preview = lines[li].trim().replace(/\t/g, ' ');
+      const clipped = preview.length > 90 ? preview.slice(0, 90) + '…' : preview;
+      const noText = String(no);
+      if (mq && !noText.includes(mq) && !lower(clipped).includes(mq) && !lower(rel).includes(mq)) {
+        continue;
+      }
+      const target = `${fileLink}:${noText}`;
+      if (seen.has(target)) {
+        continue;
+      }
+      seen.add(target);
+      totalLines++;
+      const rank = mq ? (noText.startsWith(mq) ? 0 : noText.includes(mq) ? 2 : 4) : 4;
+      items.push(
+        makeItem(
+          target,
+          replaceRange,
+          vscode.CompletionItemKind.Text,
+          `行 ${no} · ${fileLink}${clipped ? ` · ${clipped}` : ''}`,
+          `${rank}${target.toLowerCase()}`,
+          undefined,
+          typedQuery,
+        ),
+      );
+      if (totalLines >= MAX_LINES) {
+        break outer;
+      }
+    }
+  }
+  return items;
 }
 
 function makeItem(
@@ -290,18 +454,23 @@ function makeItem(
   return item;
 }
 
-/** 文件内成员补全：混排函数、类、变量、行号，插入 `路径:成员` */
+/** 文件内成员补全：混排函数、类、变量、行号，插入 `路径:成员`；目录则递归汇总目录内 Python 文件 */
 async function memberItems(
   document: vscode.TextDocument,
   pathPart: string,
   memberPart: string,
   replaceRange: vscode.Range,
+  typedQuery: string,
   token: vscode.CancellationToken,
 ): Promise<vscode.CompletionItem[]> {
-  const abs = await resolveTargetFile(document, pathPart);
-  if (!abs) {
+  const target = await resolveTargetPath(document, pathPart);
+  if (!target) {
     return [];
   }
+  if (target.isDir) {
+    return directoryMemberItems(target.abs, pathPart, memberPart, replaceRange, typedQuery, token);
+  }
+  const abs = target.abs;
   const text = await readText(abs);
   const mq = lower(memberPart);
   const items: vscode.CompletionItem[] = [];
@@ -397,23 +566,36 @@ export class WikiPathCompletionProvider implements vscode.CompletionItemProvider
     );
     const target = parseWikiTarget(query);
     if (target.hasMember) {
-      return memberItems(document, target.pathPart, target.memberPart, replaceRange, token);
+      return memberItems(document, target.pathPart, target.memberPart, replaceRange, query, token);
     }
 
-    // [[./ 、[[../ 、[[. 、[[.. 模式：以当前文件目录为基准的相对路径补全（文件 + 文件夹）
-    const dirPart = relDirPart(query);
-    if (dirPart !== null) {
+    // [[./ 、[[../ 、[[. 、[[.. 模式：以当前文件目录为基准的相对路径补全；
+    // `.` 筛文件、多余 `/` 筛文件夹，冒号已在上面的成员模式中处理
+    const pathQuery = parsePathQuery(query);
+    if (pathQuery && pathQuery.relative) {
       let dir = path.dirname(document.uri.fsPath);
-      for (const seg of dirPart.split('/')) {
+      for (const seg of pathQuery.dirPart.split('/')) {
         if (seg === '..') {
           dir = path.dirname(dir);
         }
       }
-      return readDirItems(dir, dirPart, replaceRange, token);
+      return readDirItems(
+        dir,
+        pathQuery.dirPart,
+        replaceRange,
+        token,
+        pathQuery.mode,
+        pathQuery.filter,
+        query,
+      );
     }
 
+    // 非相对路径的过滤写法：[[src/. 筛文件、[[src// 筛文件夹
+    const workspaceFilter = pathQuery && !pathQuery.relative && pathQuery.mode !== 'mixed' ? pathQuery : null;
     const index = await getWorkspaceIndex(document, token);
     const q = lower(query);
+    const filterQ = workspaceFilter ? lower(workspaceFilter.filter) : q;
+    const prefix = workspaceFilter ? lower(workspaceFilter.dirPart) : '';
     const self = document.uri.fsPath;
     const items: vscode.CompletionItem[] = [];
     const seen = new Set<string>();
@@ -425,44 +607,73 @@ export class WikiPathCompletionProvider implements vscode.CompletionItemProvider
       items.push(item);
     };
 
-    for (const d of index.dirs) {
-      if (token.isCancellationRequested) {
-        return items;
-      }
-      if (q && !lower(d.rel).includes(q)) {
-        continue;
-      }
-      const rank = topRank(q, d.rel, baseName(d.rel.slice(0, -1)));
-      add(
-        makeItem(
+    if (!workspaceFilter || workspaceFilter.mode !== 'files') {
+      for (const d of index.dirs) {
+        if (token.isCancellationRequested) {
+          return items;
+        }
+        if (workspaceFilter) {
+          const relLower = lower(d.rel);
+          if (!relLower.startsWith(prefix) || relLower === prefix) {
+            continue;
+          }
+          if (filterQ && !relLower.includes(filterQ)) {
+            continue;
+          }
+        } else if (q && !lower(d.rel).includes(q)) {
+          continue;
+        }
+        const rank = topRank(filterQ, d.rel, baseName(d.rel.slice(0, -1)));
+        add(
+          makeItem(
+            d.rel,
+            replaceRange,
+            vscode.CompletionItemKind.Folder,
+            `文件夹 · ${d.abs}`,
+            `${rank}${d.rel.toLowerCase()}`,
+            { command: 'editor.action.triggerSuggest', title: '继续补全' },
+            workspaceFilter ? query : undefined,
+          ),
           d.rel,
-          replaceRange,
-          vscode.CompletionItemKind.Folder,
-          `文件夹 · ${d.abs}`,
-          `${rank}${d.rel.toLowerCase()}`,
-          { command: 'editor.action.triggerSuggest', title: '继续补全' },
-        ),
-        d.rel,
-      );
+        );
+      }
     }
-    for (const f of index.files) {
-      if (token.isCancellationRequested) {
-        return items;
-      }
-      if (f.abs === self || (q && !lower(f.rel).includes(q))) {
-        continue;
-      }
-      const rank = topRank(q, f.rel, baseName(f.rel));
-      add(
-        makeItem(
+    if (!workspaceFilter || workspaceFilter.mode !== 'dirs') {
+      for (const f of index.files) {
+        if (token.isCancellationRequested) {
+          return items;
+        }
+        if (f.abs === self) {
+          continue;
+        }
+        if (workspaceFilter) {
+          const relLower = lower(f.rel);
+          if (!relLower.startsWith(prefix)) {
+            continue;
+          }
+          if (filterQ && !relLower.includes(filterQ)) {
+            continue;
+          }
+        } else if (q && !lower(f.rel).includes(q)) {
+          continue;
+        }
+        const rank = topRank(filterQ, f.rel, baseName(f.rel));
+        add(
+          makeItem(
+            f.rel,
+            replaceRange,
+            vscode.CompletionItemKind.File,
+            `文件 · ${f.abs}`,
+            `${rank}${f.rel.toLowerCase()}`,
+            undefined,
+            workspaceFilter ? query : undefined,
+          ),
           f.rel,
-          replaceRange,
-          vscode.CompletionItemKind.File,
-          `文件 · ${f.abs}`,
-          `${rank}${f.rel.toLowerCase()}`,
-        ),
-        f.rel,
-      );
+        );
+      }
+    }
+    if (workspaceFilter) {
+      return items;
     }
     for (const s of index.symbols) {
       if (token.isCancellationRequested) {
@@ -499,6 +710,9 @@ async function readDirItems(
   dirPart: string,
   range: vscode.Range,
   token: vscode.CancellationToken,
+  mode: 'mixed' | 'files' | 'dirs' = 'mixed',
+  filter = '',
+  typedQuery = '',
 ): Promise<vscode.CompletionItem[]> {
   let entries: [string, vscode.FileType][];
   try {
@@ -507,6 +721,8 @@ async function readDirItems(
     return [];
   }
   const prefix = dirPart.endsWith('/') ? dirPart : dirPart + '/';
+  const fq = lower(filter);
+  const filtered = mode === 'files' || mode === 'dirs';
   const items: vscode.CompletionItem[] = [];
   for (const [name, type] of entries) {
     if (token.isCancellationRequested) {
@@ -516,10 +732,19 @@ async function readDirItems(
       continue;
     }
     const isDir = (type & vscode.FileType.Directory) !== 0;
+    if (mode === 'files' && isDir) {
+      continue;
+    }
+    if (mode === 'dirs' && !isDir) {
+      continue;
+    }
+    if (filtered && fq && !lower(name).includes(fq)) {
+      continue;
+    }
     const target = prefix + name + (isDir ? '/' : '');
     const item = new vscode.CompletionItem(target, isDir ? vscode.CompletionItemKind.Folder : vscode.CompletionItemKind.File);
     item.insertText = target;
-    item.filterText = target;
+    item.filterText = filtered && typedQuery ? typedQuery : target;
     item.range = range;
     item.detail = (isDir ? '文件夹 · ' : '文件 · ') + dir;
     // 目录排前面

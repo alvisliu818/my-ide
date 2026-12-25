@@ -69,6 +69,46 @@ fun parseWikiTarget(query: String): WikiTarget {
     return WikiTarget(pathPart, memberPart, colon >= 0, dirPart)
 }
 
+/**
+ * `[[` 中带目录的路径查询：
+ * - 默认 mixed：目录下文件夹 + 文件混排（`[[./`、`[[src/`）；
+ * - 目录前缀后跟 `.`：筛文件（`[[./.`、`[[./.py`、`[[src/.`）；
+ * - 目录前缀后多一个 `/`：筛文件夹（`[[.//`、`[[.//sub`、`[[src//`）；
+ * - `dirPart` 为目录前缀；`filter` 为过滤标记之后继续输入的搜索词。
+ */
+@JsExport
+data class WikiPathQuery(
+    val dirPart: String,
+    val mode: String,
+    val filter: String,
+    val relative: Boolean,
+)
+
+@JsExport
+fun parsePathQuery(query: String): WikiPathQuery? {
+    val q = query
+    if (q == "." || q == "..") {
+        return WikiPathQuery(q, "mixed", "", true)
+    }
+    val slash = q.lastIndexOf('/')
+    if (slash < 0) {
+        return null
+    }
+    var base = q.substring(0, slash + 1)
+    val tail = q.substring(slash + 1)
+    var mode = "mixed"
+    var filter = tail
+    if (base.endsWith("//")) {
+        base = base.substring(0, base.length - 1)
+        mode = "dirs"
+    } else if (tail.startsWith(".")) {
+        mode = "files"
+        filter = tail.substring(1)
+    }
+    val relative = base.startsWith("./") || base.startsWith("../") || base == "./" || base == "../"
+    return WikiPathQuery(base, mode, filter, relative)
+}
+
 /** 已闭合的 wiki 链接 `[[目标]]`；start/end 为在所在文本中的范围（含方括号）。 */
 @JsExport
 data class WikiLink(

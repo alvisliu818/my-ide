@@ -50,6 +50,13 @@ export interface WikiTarget {
   dirPart: string | null;
 }
 
+export interface WikiPathQuery {
+  dirPart: string;
+  mode: 'mixed' | 'files' | 'dirs';
+  filter: string;
+  relative: boolean;
+}
+
 export interface CodeSymbol {
   name: string;
   kind: string;
@@ -91,6 +98,7 @@ export function matchRelPath(before: string): RelPathMatch | null;
 export function relDirPart(q: string): string | null;
 export function trailingWordLen(rest: string): number;
 export function parseWikiTarget(query: string): WikiTarget;
+export function parsePathQuery(query: string): WikiPathQuery | null;
 export function scanWikiLinks(text: string): WikiLink[];
 export function scanPythonSymbols(text: string): CodeSymbol[];
 
