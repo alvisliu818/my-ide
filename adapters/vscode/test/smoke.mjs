@@ -389,16 +389,22 @@ assert.equal(htmlEdits.length, 1);
 assert.equal(applyTocEdits(htmlDoc, htmlEdits), '<html>\n<pre>\n  toc[1][入口]\n</pre>\n<!-- toc[3][说明] -->\n</html>\n');
 console.log('✓ TOC 缩进/取消缩进/拖拽排序 + 自动改序号（环形/重复/占位/单行多标记）正确');
 
-// Markdown 可见链接语法：[节点名](toc:2.3) 扫描/建树/自动改写；代码块/行内代码/注释/图片不算
+// Markdown 定义 (toc:2.3:节点名) + 跳转链接 [节点名](toc:2.3)：只有定义建树，链接只用于跳转与随序号改写
 const tocMd =
-  '# [总览](toc:1)\n' +
-  '## [后置 校验 v2](toc:2.3)\n' +
+  '(toc:1:总览)\n' +
+  '(toc:2.3:后置 校验 v2)\n' +
   '<!-- toc[2][第二章] -->\n' +
-  '行内示例 `[代码里的](toc:9)` 不算\n' +
-  '```md\n[围栏里的](toc:8)\n```\n' +
-  '![图片](toc:7)\n' +
+  '行内示例 `(toc:2.3:行内代码里的定义)` 与 `[代码里的](toc:2.3)` 不算\n' +
+  '```md\n' +
+  '(toc:2.3:围栏里的定义)\n' +
+  '[围栏里的](toc:2.3)\n' +
+  '```\n' +
+  '![图片](toc:2.3)\n' +
   '[另一个](toc:2.3)\n' +
-  '<!-- [注释里的](toc:6) -->\n';
+  '(toc:2.3:重复的定义)\n' +
+  '<!-- (toc:2.3:注释里的定义) [注释里的](toc:2.3) -->\n' +
+  '[总览](toc:1)\n' +
+  '(toc:3:   ) (toc:0:非法序号)\n';
 const mdMarkers = core.scanToc(tocMd, 'docs/demo.md');
 assert.equal(mdMarkers.length, 4);
 assert.equal(mdMarkers[0].path, '1');
@@ -410,8 +416,9 @@ assert.equal(mdMarkers[1].line, 2);
 assert.equal(mdMarkers[2].path, '2');
 assert.equal(mdMarkers[2].title, '第二章');
 assert.equal(mdMarkers[3].path, '2.3');
-assert.equal(mdMarkers[3].line, 9);
-const mdNormMarkers = core.scanToc('[前导零](toc:02.3)\n', 'docs/demo.markdown');
+assert.equal(mdMarkers[3].title, '重复的定义');
+assert.equal(mdMarkers[3].line, 11);
+const mdNormMarkers = core.scanToc('(toc:02.3:前导零)\n', 'docs/demo.markdown');
 assert.equal(mdNormMarkers.length, 1);
 assert.equal(mdNormMarkers[0].path, '2.3');
 const mdRoots = core.buildTocTree(mdMarkers);
@@ -423,25 +430,36 @@ assert.equal(md23.path, '2.3');
 assert.equal(md23.duplicates, 1);
 assert.equal(md23.occurrences.length, 2);
 assert.equal(md23.occurrences[0].title, '后置 校验 v2');
-assert.equal(md23.occurrences[1].title, '另一个');
+assert.equal(md23.occurrences[1].title, '重复的定义');
 const mdPlan = core.editTocIndent(mdRoots, ['2']);
 assert.equal(mdPlan.changed, true);
 assert.equal(mdPlan.roots.length, 1);
 assert.equal(mdPlan.roots[0].children[0].path, '1.1');
 assert.equal(mdPlan.roots[0].children[0].children[0].path, '1.1.1');
 const mdEdits = core.computeTocTextEditsForFile(tocMd, 'docs/demo.md', mdPlan.changes);
-assert.equal(mdEdits.length, 3);
+assert.equal(mdEdits.length, 4);
 assert.equal(
   applyTocEdits(tocMd, mdEdits),
-  '# [总览](toc:1)\n' +
-    '## [后置 校验 v2](toc:1.1.1)\n' +
+  '(toc:1:总览)\n' +
+    '(toc:1.1.1:后置 校验 v2)\n' +
     '<!-- toc[1.1][第二章] -->\n' +
-    '行内示例 `[代码里的](toc:9)` 不算\n' +
-    '```md\n[围栏里的](toc:8)\n```\n' +
-    '![图片](toc:7)\n' +
+    '行内示例 `(toc:2.3:行内代码里的定义)` 与 `[代码里的](toc:2.3)` 不算\n' +
+    '```md\n' +
+    '(toc:2.3:围栏里的定义)\n' +
+    '[围栏里的](toc:2.3)\n' +
+    '```\n' +
+    '![图片](toc:2.3)\n' +
     '[另一个](toc:1.1.1)\n' +
-    '<!-- [注释里的](toc:6) -->\n',
+    '(toc:1.1.1:重复的定义)\n' +
+    '<!-- (toc:2.3:注释里的定义) [注释里的](toc:2.3) -->\n' +
+    '[总览](toc:1)\n' +
+    '(toc:3:   ) (toc:0:非法序号)\n',
 );
-console.log('✓ Markdown 可见链接 [节点名](toc:2.3) 扫描/建树/自动改写正确');
+// 只含跳转链接、没有定义的文件，改序号时也要同步改写链接目标
+const onlyRefMd = '见 [见后置校验](toc:2.3)\n';
+const onlyRefEdits = core.computeTocTextEditsForFile(onlyRefMd, 'docs/ref.md', mdPlan.changes);
+assert.equal(onlyRefEdits.length, 1);
+assert.equal(applyTocEdits(onlyRefMd, onlyRefEdits), '见 [见后置校验](toc:1.1.1)\n');
+console.log('✓ Markdown 定义 (toc:2.3:节点名) 建树 + 跳转链接 [节点名](toc:2.3) 自动改序号正确');
 
 console.log('全部冒烟测试通过');

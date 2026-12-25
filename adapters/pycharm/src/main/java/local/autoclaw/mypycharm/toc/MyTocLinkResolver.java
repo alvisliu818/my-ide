@@ -34,7 +34,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 把 Markdown 链接里的 `toc:2.3` 解析为实际写入 `toc[2.3]` 标记的文件对应行 PSI 元素。
+ * 把 Markdown 跳转链接里的 `toc:2.3` 解析为实际写入定义 `(toc:2.3:节点名)` 或 `toc[2.3]` 的文件对应行 PSI 元素。
  * 项目级索引按 PSI/VFS 修改自动失效缓存，Ctrl+Click 不会重复全量扫描。
  */
 final class MyTocLinkResolver {

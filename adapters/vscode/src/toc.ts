@@ -34,7 +34,7 @@ export class TocItem {
   ) {}
 }
 
-/** 大纲跳转树：扫描工作区注释里的 `toc[1.2][节点名]` 标记，按位置号拼成树，点击跳到对应文件对应行。 */
+/** 大纲跳转树：扫描工作区注释里的 `toc[1.2][节点名]` 标记与 Markdown 定义 `(toc:1.2:节点名)`，按位置号拼成树，点击跳到对应文件对应行。 */
 export class TocProvider
   implements vscode.TreeDataProvider<TocItem>, vscode.TreeDragAndDropController<TocItem>, vscode.Disposable
 {
@@ -174,8 +174,11 @@ export class TocProvider
       const found = scanToc(text, rel);
       if (found.length) {
         markers.push(...found);
-        uris.set(rel, uri);
         hitUris.add(uri.toString());
+      }
+      // 含 Markdown 跳转链接/定义的文件都纳入改写范围（改序号时同步更新链接目标与定义）
+      if (found.length || text.includes('toc:')) {
+        uris.set(rel, uri);
       }
     }
     this.uris = uris;
@@ -247,7 +250,7 @@ export class TocProvider
     it.id = n.placeholder ? `placeholder:${n.path}` : `marker:${n.file}:${n.line}:${n.title}`;
     if (n.placeholder) {
       it.description = '占位（缺少对应标记）';
-      it.tooltip = `位置 [${n.path}] 没有对应的 toc[${n.path}][节点名] 标记，由子节点自动补出`;
+      it.tooltip = `位置 [${n.path}] 没有对应的 toc[${n.path}][节点名] 或 Markdown (toc:${n.path}:节点名) 定义，由子节点自动补出`;
       it.contextValue = 'tocPlaceholder';
       return it;
     }
@@ -427,7 +430,7 @@ export class TocProvider
             continue;
           }
         }
-        if (!text.includes('toc[')) {
+        if (!text.includes('toc[') && !text.includes('toc:')) {
           continue;
         }
         const edits = computeTocTextEditsForFile(text, rel, plan.changes);
