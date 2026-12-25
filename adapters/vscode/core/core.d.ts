@@ -212,6 +212,8 @@ export function editTocMoveToRoot(roots: TocNode[], selected: string[]): TocEdit
 /** 节点往下移 gap 个序号并空出 gap 个空号，后面的同级节点及双方后代同步改序号。 */
 export function editTocShiftDown(roots: TocNode[], targetPath: string, gap: number): TocEditPlan;
 export function editTocDropOn(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
+/** 整棵树从 1 开始按当前顺序逐层连续重新编号（不保留空号与负数）。 */
+export function renumberTocFromOne(roots: TocNode[]): TocEditPlan;
 export function computeTocTextEdits(text: string, changes: TocPathChange[]): TocTextEdit[];
 /** 按文件类型过滤（Markdown 改 (toc:序号:标题) 定义与 ](toc:序号) 跳转目标；HTML/XML 只改注释内定义）后计算文本改写。 */
 export function computeTocTextEditsForFile(text: string, file: string, changes: TocPathChange[]): TocTextEdit[];

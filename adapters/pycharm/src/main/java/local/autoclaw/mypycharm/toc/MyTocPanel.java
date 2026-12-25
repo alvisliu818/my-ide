@@ -200,6 +200,7 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         popupGroup.add(new IndentAction());
         popupGroup.add(new OutdentAction());
         popupGroup.add(new ShiftDownAction());
+        popupGroup.add(new RenumberAction());
         popupGroup.addSeparator();
         popupGroup.add(new RefreshAction());
         PopupHandler.installPopupMenu(tree, popupGroup, "MyPycharmTocPopup");
@@ -610,6 +611,15 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         applyPlan(plan, List.of(target));
     }
 
+    /** 右键「重新编号（从 1 开始）」：整棵树按当前顺序逐层连续重编号。 */
+    private void renumberToc() {
+        if (project.isDisposed()) {
+            return;
+        }
+        TocEditPlan plan = TocKt.renumberTocFromOne(currentRoots);
+        applyPlan(plan, selectedPaths());
+    }
+
     private void applyPlan(TocEditPlan plan, List<String> selectedOldPaths) {
         if (!plan.getChanged()) {
             String msg = plan.getMessage();
@@ -917,6 +927,27 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         @Override
         public void actionPerformed(@NotNull AnActionEvent e) {
             shiftDownSelected();
+        }
+    }
+
+    private final class RenumberAction extends AnAction {
+        RenumberAction() {
+            super("重新编号（从 1 开始）", "按当前树顺序从 1 开始逐层连续重新编号所有 TOC 节点", null);
+        }
+
+        @Override
+        public ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.EDT;
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            e.getPresentation().setEnabled(!project.isDisposed() && currentRoots.length > 0);
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            renumberToc();
         }
     }
 

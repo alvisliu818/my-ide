@@ -347,10 +347,10 @@ const blockIndent = core.editTocIndent(blockRoots, ['2', '3']);
 assert.equal(blockIndent.changed, true);
 assert.equal(blockIndent.roots.length, 2);
 assert.deepEqual(blockIndent.roots[0].children.map((n) => n.title), ['B', 'C']);
-assert.equal(blockIndent.roots[1].path, '2');
+assert.equal(blockIndent.roots[1].path, '4', 'D 保持 4（移出的空号保留）');
 assert.equal(blockIndent.roots[1].title, 'D');
 const blockIndented = applyTocEdits(blockText, core.computeTocTextEdits(blockText, blockIndent.changes));
-assert.equal(blockIndented, '# (toc:1:A)\n# (toc:1.1:B)\n# (toc:1.2:C)\n# (toc:2:D)\n');
+assert.equal(blockIndented, '# (toc:1:A)\n# (toc:1.1:B)\n# (toc:1.2:C)\n# (toc:4:D)\n');
 const blockOutdent = core.editTocOutdent(blockIndent.roots, ['1.1', '1.2']);
 assert.equal(blockOutdent.changed, true);
 assert.equal(blockOutdent.roots.length, 4);
@@ -500,13 +500,13 @@ assert.equal(mdPlan.changed, true);
 assert.equal(mdPlan.roots.length, 1);
 assert.equal(mdPlan.roots[0].children[0].path, '1.1');
 assert.equal(mdPlan.roots[0].children[0].title, '第二章');
-assert.equal(mdPlan.roots[0].children[0].children[0].path, '1.1.1');
+assert.equal(mdPlan.roots[0].children[0].children[0].path, '1.1.3', '2.3 保持原末段 3，前缀变 1.1');
 const mdEdits = core.computeTocTextEditsForFile(tocMd, 'docs/demo.md', mdPlan.changes);
 assert.equal(mdEdits.length, 4, '旧语法不改写：三处定义 + 一处跳转链接');
 assert.equal(
   applyTocEdits(tocMd, mdEdits),
   '(toc:1:总览)\n' +
-    '(toc:1.1.1:后置 校验 v2)\n' +
+    '(toc:1.1.3:后置 校验 v2)\n' +
     '(toc:1.1:第二章)\n' +
     '<!-- toc[2.3][旧语法不再识别] -->\n' +
     '行内示例 `(toc:2.3:行内代码里的定义)` 与 `[代码里的](toc:2.3)` 不算\n' +
@@ -515,8 +515,8 @@ assert.equal(
     '[围栏里的](toc:2.3)\n' +
     '```\n' +
     '![图片](toc:2.3)\n' +
-    '[另一个](toc:1.1.1)\n' +
-    '(toc:1.1.1:重复的定义)\n' +
+    '[另一个](toc:1.1.3)\n' +
+    '(toc:1.1.3:重复的定义)\n' +
     '<!-- (toc:2.3:注释里的定义) [注释里的](toc:2.3) -->\n' +
     '[总览](toc:1)\n' +
     '(toc:3:   ) (toc:-:非法序号)\n',
@@ -525,7 +525,7 @@ assert.equal(
 const onlyRefMd = '见 [见后置校验](toc:2.3)\n';
 const onlyRefEdits = core.computeTocTextEditsForFile(onlyRefMd, 'docs/ref.md', mdPlan.changes);
 assert.equal(onlyRefEdits.length, 1);
-assert.equal(applyTocEdits(onlyRefMd, onlyRefEdits), '见 [见后置校验](toc:1.1.1)\n');
+assert.equal(applyTocEdits(onlyRefMd, onlyRefEdits), '见 [见后置校验](toc:1.1.3)\n');
 console.log('✓ Markdown 定义 (toc:2.3:节点名) 建树 + 跳转链接 [节点名](toc:2.3) 自动改序号正确');
 
 // 11) TOC 序号支持 0 和负数（定义/跳转/排序/规范化/占位/下移/文本改写全链路）
@@ -572,5 +572,57 @@ assert.equal(signedShift.changed, true);
 assert.deepEqual(signedShift.roots.map((n) => n.path), ['-1', '1', '2']);
 assert.deepEqual(signedShift.roots[2].children.map((n) => n.path), ['2.-2', '2.0', '2.2']);
 console.log('✓ TOC 序号支持 0 与负数（解析/排序/规范化/链接改写/下移）正确');
+
+// 12) 结构编辑保留各层起始号与原有空号；冲突时优先用空位，无空位才顺移后续同级；重新编号从 1 开始
+const gapText = '(toc:0:A)\n(toc:2:B)\n(toc:2.0:B0)\n(toc:2.5:B5)\n(toc:5:C)\n';
+const gapRoots = core.buildTocTree(core.scanToc(gapText, 'docs/gap.md'));
+const gapReorder = core.editTocMoveBefore(gapRoots, ['5'], '0');
+assert.equal(gapReorder.changed, true);
+assert.deepEqual(gapReorder.roots.map((n) => `${n.path}:${n.title}`), ['0:C', '2:A', '5:B']);
+assert.deepEqual(gapReorder.roots[2].children.map((n) => n.path), ['5.0', '5.5']);
+assert.equal(
+  applyTocEdits(gapText, core.computeTocTextEditsForFile(gapText, 'docs/gap.md', gapReorder.changes)),
+  '(toc:2:A)\n(toc:5:B)\n(toc:5.0:B0)\n(toc:5.5:B5)\n(toc:0:C)\n',
+);
+const gapOutdent = core.editTocOutdent(gapRoots, ['2.5']);
+assert.equal(gapOutdent.roots.length, 4);
+assert.deepEqual(gapOutdent.roots.map((n) => `${n.path}:${n.title}`), ['0:A', '2:B', '3:B5', '5:C']);
+assert.deepEqual(gapOutdent.roots[1].children.map((n) => n.path), ['2.0']);
+// 前插：保持该层起始号 0，原成员整体顺移并保持间距
+const frontText = '(toc:0:A)\n(toc:3:B)\n(toc:5:C)\n(toc:5.7:X)\n';
+const frontRoots = core.buildTocTree(core.scanToc(frontText, 'docs/front.md'));
+const frontPlan = core.editTocMoveBefore(frontRoots, ['5.7'], '0');
+assert.deepEqual(frontPlan.roots.map((n) => `${n.path}:${n.title}`), ['0:X', '1:A', '4:B', '6:C']);
+assert.equal(
+  applyTocEdits(frontText, core.computeTocTextEditsForFile(frontText, 'docs/front.md', frontPlan.changes)),
+  '(toc:1:A)\n(toc:4:B)\n(toc:6:C)\n(toc:0:X)\n',
+);
+// 中间无空号：顺移后面同级节点腾位，保留原有间距
+const tightText = '(toc:0:A)\n(toc:4:B)\n(toc:4.9:X)\n(toc:5:C)\n(toc:7:D)\n';
+const tightRoots = core.buildTocTree(core.scanToc(tightText, 'docs/tight.md'));
+const tightPlan = core.editTocMoveBefore(tightRoots, ['4.9'], '5');
+assert.equal(
+  applyTocEdits(tightText, core.computeTocTextEditsForFile(tightText, 'docs/tight.md', tightPlan.changes)),
+  '(toc:0:A)\n(toc:4:B)\n(toc:5:X)\n(toc:6:C)\n(toc:8:D)\n',
+);
+// 右键「重新编号」：全树从 1 开始逐层连续编号
+const renumberText =
+  '(toc:-1:前导)\n(toc:0:起始)\n(toc:0.-2:子前置)\n(toc:3.2:子缺父)\n[前导](toc:-1)\n';
+const renumberRoots = core.buildTocTree(core.scanToc(renumberText, 'docs/renumber.md'));
+const renumberPlan = core.renumberTocFromOne(renumberRoots);
+assert.equal(renumberPlan.changed, true);
+assert.deepEqual(renumberPlan.roots.map((n) => n.path), ['1', '2', '3']);
+assert.equal(renumberPlan.roots[1].children[0].path, '2.1');
+assert.equal(renumberPlan.roots[2].children[0].path, '3.1');
+const renumberEdits = core.computeTocTextEditsForFile(renumberText, 'docs/renumber.md', renumberPlan.changes);
+assert.equal(renumberEdits.length, 5);
+assert.equal(
+  applyTocEdits(renumberText, renumberEdits),
+  '(toc:1:前导)\n(toc:2:起始)\n(toc:2.1:子前置)\n(toc:3.1:子缺父)\n[前导](toc:1)\n',
+);
+const renumberAgain = core.renumberTocFromOne(renumberPlan.roots);
+assert.equal(renumberAgain.changed, false);
+assert.ok(renumberAgain.message.length > 0);
+console.log('✓ TOC 结构编辑保留起始号/空号 + 冲突顺移 + 从 1 重新编号正确');
 
 console.log('全部冒烟测试通过');

@@ -584,7 +584,28 @@ private class TocMutableNode(
 private class TocEditModel(
     val forest: MutableList<TocMutableNode>,
     val byOldPath: Map<String, TocMutableNode>,
+    /** 编辑前每个同级组的原槽位编号（key = 父节点旧路径，顶层为 ""）。 */
+    val oldSlotsByParent: Map<String, List<Int>>,
 )
+
+private fun oldParentKeyOf(path: String): String {
+    val dot = path.lastIndexOf('.')
+    return if (dot < 0) "" else path.substring(0, dot)
+}
+
+private fun oldLastSegment(path: String): Int? = parseTocPath(path)?.lastOrNull()
+
+private fun collectTocSlots(roots: Array<TocNode>): Map<String, List<Int>> {
+    val out = HashMap<String, List<Int>>()
+    fun walk(nodes: Array<TocNode>, parentKey: String) {
+        out[parentKey] = nodes.mapNotNull { oldLastSegment(it.path) }.sorted()
+        for (n in nodes) {
+            walk(n.children, n.path)
+        }
+    }
+    walk(roots, "")
+    return out
+}
 
 private fun cloneTocForest(roots: Array<TocNode>): TocEditModel {
     val forest = mutableListOf<TocMutableNode>()
@@ -601,7 +622,7 @@ private fun cloneTocForest(roots: Array<TocNode>): TocEditModel {
     for (r in roots) {
         forest.add(cloneNode(r, null))
     }
-    return TocEditModel(forest, byPath)
+    return TocEditModel(forest, byPath, collectTocSlots(roots))
 }
 
 private fun siblingsOf(node: TocMutableNode, model: TocEditModel): MutableList<TocMutableNode> {
@@ -693,6 +714,126 @@ private fun isAncestorOrSelf(possibleAncestor: TocMutableNode, node: TocMutableN
     return false
 }
 
+/** 原同级成员中旧末段编号最长递增子序列（保序锚点；通常全部成员都保留原编号）。 */
+private fun longestIncreasingTocMemberIndices(indices: List<Int>, oldNums: IntArray): List<Int> {
+    if (indices.isEmpty()) {
+        return emptyList()
+    }
+    val prev = IntArray(indices.size) { -1 }
+    val tails = ArrayList<Int>()
+    for (p in indices.indices) {
+        val value = oldNums[indices[p]]
+        var lo = 0
+        var hi = tails.size
+        while (lo < hi) {
+            val mid = (lo + hi) / 2
+            if (oldNums[indices[tails[mid]]] < value) lo = mid + 1 else hi = mid
+        }
+        if (lo > 0) {
+            prev[p] = tails[lo - 1]
+        }
+        if (lo == tails.size) tails.add(p) else tails[lo] = p
+    }
+    val out = ArrayList<Int>()
+    var cur = tails.lastOrNull() ?: return emptyList()
+    while (cur >= 0) {
+        out.add(indices[cur])
+        cur = prev[cur]
+    }
+    out.reverse()
+    return out
+}
+
+/**
+ * 按新结构写入路径，同时尽量保留各层原编号槽位与空号：
+ * - 每层沿用编辑前该层编号集合/起始号，不压平已有空号；
+ * - 成员不变的纯排序直接复用原编号集合按新顺序分配；
+ * - 移出节点不重排留下节点；移入节点优先沿用不冲突的旧末段编号，其次用空位，无空位才顺移后面的同级节点；
+ * - 原本没有子节点的新层默认从 1 开始。
+ */
+private fun assignPathsPreservingGaps(
+    list: List<TocMutableNode>,
+    parentPath: String,
+    parentOldKey: String,
+    oldSlotsByParent: Map<String, List<Int>>,
+    changes: MutableList<TocPathChange>,
+) {
+    if (list.isEmpty()) {
+        return
+    }
+    val oldSlots = oldSlotsByParent[parentOldKey].orEmpty()
+    val membership = BooleanArray(list.size) { oldParentKeyOf(list[it].oldPath) == parentOldKey }
+    val oldNums = IntArray(list.size) { oldLastSegment(list[it].oldPath) ?: 0 }
+    val assigned = IntArray(list.size)
+    if (oldSlots.isEmpty()) {
+        for (i in list.indices) assigned[i] = i + 1
+    } else if (list.size == oldSlots.size && membership.all { it }) {
+        for (i in list.indices) assigned[i] = oldSlots[i]
+    } else {
+        val memberIndices = list.indices.filter { membership[it] }
+        val anchors = longestIncreasingTocMemberIndices(memberIndices, oldNums)
+        val base = oldSlots.first()
+        if (anchors.isEmpty()) {
+            for (i in list.indices) assigned[i] = base + i
+        } else {
+            val firstAnchorIdx = anchors.first()
+            for (i in 0 until firstAnchorIdx) assigned[i] = base + i
+            val anchorValues = IntArray(list.size) { Int.MIN_VALUE }
+            for (idx in anchors) anchorValues[idx] = oldNums[idx] + firstAnchorIdx
+            var prev: Int? = if (firstAnchorIdx > 0) assigned[firstAnchorIdx - 1] else null
+            var i = firstAnchorIdx
+            while (i < list.size) {
+                if (anchorValues[i] != Int.MIN_VALUE) {
+                    assigned[i] = anchorValues[i]
+                    prev = assigned[i]
+                    i++
+                    continue
+                }
+                var j = i
+                while (j < list.size && anchorValues[j] == Int.MIN_VALUE) j++
+                var rightVal: Int? = if (j < list.size) anchorValues[j] else null
+                for (k in i until j) {
+                    val prevVal = prev
+                    val oldCand = oldNums[k]
+                    var cand: Int
+                    if (prevVal != null && oldCand > prevVal && (rightVal == null || oldCand < rightVal)) {
+                        cand = oldCand
+                    } else {
+                        cand = if (prevVal == null) base else prevVal + 1
+                    }
+                    if (rightVal != null && cand >= rightVal) {
+                        val delta = cand - rightVal + 1
+                        for (a in j until list.size) {
+                            if (anchorValues[a] != Int.MIN_VALUE) anchorValues[a] += delta
+                        }
+                        rightVal += delta
+                    }
+                    assigned[k] = cand
+                    prev = cand
+                }
+                i = j
+            }
+        }
+    }
+    for (i in list.indices) {
+        val n = list[i]
+        val np = if (parentPath.isEmpty()) assigned[i].toString() else "$parentPath.${assigned[i]}"
+        n.newPath = np
+        changes.add(TocPathChange(n.oldPath, np))
+    }
+    for (n in list) {
+        assignPathsPreservingGaps(n.children, n.newPath, n.oldPath, oldSlotsByParent, changes)
+    }
+}
+
+private fun toTocNodes(list: List<TocMutableNode>): Array<TocNode> =
+    list.map { n ->
+        TocNode(
+            n.newPath, n.title, n.file, n.line, n.placeholder, n.duplicates, n.occurrences,
+            toTocNodes(n.children),
+        )
+    }.toTypedArray()
+
 private fun finishTocEdit(
     model: TocEditModel,
     beforeSignature: String,
@@ -704,23 +845,8 @@ private fun finishTocEdit(
         return TocEditPlan(false, noChangeMessage, fallbackRoots, emptyArray())
     }
     val changes = ArrayList<TocPathChange>()
-    fun assignPaths(list: List<TocMutableNode>, parentPath: String) {
-        for ((index, n) in list.withIndex()) {
-            val np = if (parentPath.isEmpty()) (index + 1).toString() else parentPath + "." + (index + 1)
-            n.newPath = np
-            changes.add(TocPathChange(n.oldPath, np))
-            assignPaths(n.children, np)
-        }
-    }
-    assignPaths(model.forest, "")
-    fun toNodes(list: List<TocMutableNode>): Array<TocNode> =
-        list.map { n ->
-            TocNode(
-                n.newPath, n.title, n.file, n.line, n.placeholder, n.duplicates, n.occurrences,
-                toNodes(n.children),
-            )
-        }.toTypedArray()
-    return TocEditPlan(true, "", toNodes(model.forest), changes.toTypedArray())
+    assignPathsPreservingGaps(model.forest, "", "", model.oldSlotsByParent, changes)
+    return TocEditPlan(true, "", toTocNodes(model.forest), changes.toTypedArray())
 }
 
 /** 缩进：选中节点（或连续选区块）变成前一个同级节点的最后一个子节点；整棵树按新顺序重新编号。 */
@@ -1008,6 +1134,30 @@ fun editTocDropOn(roots: Array<TocNode>, selected: Array<String>, targetPath: St
     } else {
         moveTocRelative(roots, selected, targetPath, after = false)
     }
+}
+
+/** 右键「重新编号」：整棵树从 1 开始按当前顺序逐层连续重编号（顶层 1、2…，子层 .1、.2…），不保留空号与负数。 */
+@JsExport
+fun renumberTocFromOne(roots: Array<TocNode>): TocEditPlan {
+    if (roots.isEmpty()) {
+        return TocEditPlan(false, "没有可重新编号的 TOC 节点", roots, emptyArray())
+    }
+    val changes = ArrayList<TocPathChange>()
+    var changedAny = false
+    fun rebuild(list: Array<TocNode>, parentPath: String): Array<TocNode> =
+        list.mapIndexed { index, n ->
+            val np = if (parentPath.isEmpty()) (index + 1).toString() else "$parentPath.${index + 1}"
+            if (np != n.path) {
+                changedAny = true
+            }
+            changes.add(TocPathChange(n.path, np))
+            n.copy(path = np, children = rebuild(n.children, np))
+        }.toTypedArray()
+    val newRoots = rebuild(roots, "")
+    if (!changedAny) {
+        return TocEditPlan(false, "已经是 1 开始的顺序编号", roots, emptyArray())
+    }
+    return TocEditPlan(true, "", newRoots, changes.toTypedArray())
 }
 
 /**
