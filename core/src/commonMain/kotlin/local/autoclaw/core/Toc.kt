@@ -5,7 +5,7 @@ import kotlin.js.JsExport
 /** 单条 toc 定义：`(toc:1.2:节点名)`。 */
 @JsExport
 data class TocMarker(
-    /** 规范化后的位置路径，如 `1.2`（数字段从 1 开始） */
+    /** 规范化后的位置路径，如 `1.2`（数字段为整数，支持 0 和负数） */
     val path: String,
     val title: String,
     /** 标记所在文件（相对路径，由调用方传入） */
@@ -54,11 +54,11 @@ data class TocNode(
     val children: Array<TocNode>,
 )
 
-/** 定义标记：`(toc:1.2:节点名)`（节点名不含圆括号与换行）。 */
-private val TOC_DEFINITION_MARKER = Regex("""\(toc:(\d+(?:\.\d+)*):([^()\r\n]+)\)""")
+/** 定义标记：`(toc:1.2:节点名)`（序号各段为整数，支持 0 和负数；节点名不含圆括号与换行）。 */
+private val TOC_DEFINITION_MARKER = Regex("""\(toc:(-?\d+(?:\.-?\d+)*):([^()\r\n]+)\)""")
 
-/** 跳转链接：`[节点名](toc:1.2)`（只用于跳转与改写链接目标，不产生节点）。 */
-private val TOC_LINK_MARKER = Regex("""\[([^\[\]\r\n]+)\]\(\s*toc:(\d+(?:\.\d+)*)\s*\)""")
+/** 跳转链接：`[节点名](toc:1.2)`（序号各段为整数，支持 0 和负数；只用于跳转与改写链接目标，不产生节点）。 */
+private val TOC_LINK_MARKER = Regex("""\[([^\[\]\r\n]+)\]\(\s*toc:(-?\d+(?:\.-?\d+)*)\s*\)""")
 
 private val MARKDOWN_EXTENSIONS = setOf("md", "markdown", "mdx")
 
@@ -117,7 +117,7 @@ private fun maskHtmlComments(text: String): String {
 private fun markerSearchText(text: String, file: String?): String =
     if (file != null && onlyHtmlCommentMarkers(file)) maskHtmlComments(text) else text
 
-/** 解析位置路径为数字段；任一段非正整数（含 0）或格式不对返回 null。 */
+/** 解析位置路径为整数段（每段支持 0 和负数）；任一段不是整数或格式不对返回 null。 */
 internal fun parseTocPath(path: String): IntArray? {
     if (path.isEmpty()) {
         return null
@@ -125,16 +125,12 @@ internal fun parseTocPath(path: String): IntArray? {
     val parts = path.split('.')
     val segs = IntArray(parts.size)
     for (i in parts.indices) {
-        val v = parts[i].toIntOrNull() ?: return null
-        if (v <= 0) {
-            return null
-        }
-        segs[i] = v
+        segs[i] = parts[i].toIntOrNull() ?: return null
     }
     return segs
 }
 
-/** 把位置路径规范化（如 `01.2` → `1.2`）；非法路径返回 null。 */
+/** 把位置路径规范化（如 `01.2` → `1.2`、`-0` → `0`）；非法路径返回 null。 */
 fun normalizeTocPath(path: String): String? = parseTocPath(path)?.joinToString(".")
 
 /** 按数字段做自然序比较（`1.9` 在 `1.10` 之前）。 */

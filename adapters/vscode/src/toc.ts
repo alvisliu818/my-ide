@@ -597,7 +597,7 @@ export class TocProvider
 
 /** 代码注释里的跳转链接 `[节点名](toc:2.3)`：Ctrl+Click 直接跳到定义所在文件对应行。 */
 export class TocDocumentLinkProvider implements vscode.DocumentLinkProvider, vscode.Disposable {
-  private static readonly LINK_RE = /\[[^\[\]\r\n]+\]\(\s*toc:(\d+(?:\.\d+)*)\s*\)/g;
+  private static readonly LINK_RE = /\[[^\[\]\r\n]+\]\(\s*toc:(-?\d+(?:\.-?\d+)*)\s*\)/g;
 
   constructor(private readonly toc: TocProvider) {}
 
@@ -662,15 +662,15 @@ function detectTocCompletion(
   position: vscode.Position,
 ): TocCompletionContext | undefined {
   const before = document.lineAt(position.line).text.slice(0, position.character);
-  let m = /\[[^\[\]\r\n]+\]\(\s*toc:([0-9.]*)$/.exec(before);
+  let m = /\[[^\[\]\r\n]+\]\(\s*toc:([-0-9.]*)$/.exec(before);
   if (m) {
     return { mode: 'link', partial: m[1], replaceStart: m.index + m[0].length - m[1].length };
   }
-  m = /\[toc:([0-9.]*)$/.exec(before);
+  m = /\[toc:([-0-9.]*)$/.exec(before);
   if (m) {
     return { mode: 'jump', partial: m[1], replaceStart: m.index };
   }
-  m = /\(toc:([0-9.]*)$/.exec(before);
+  m = /\(toc:([-0-9.]*)$/.exec(before);
   if (m) {
     return { mode: 'def', partial: m[1], replaceStart: m.index };
   }
@@ -695,10 +695,18 @@ export class TocCompletionProvider implements vscode.CompletionItemProvider {
       return [];
     }
     const matched = entries.filter((e) => !ctx.partial || e.path.startsWith(ctx.partial));
+    matched.sort(
+      (a, b) =>
+        compareTocPaths(a.path, b.path) ||
+        a.title.localeCompare(b.title) ||
+        a.file.localeCompare(b.file) ||
+        a.line - b.line,
+    );
     const range = new vscode.Range(new vscode.Position(position.line, ctx.replaceStart), position);
     const items: vscode.CompletionItem[] = [];
     const seen = new Set<string>();
-    for (const e of matched) {
+    for (let i = 0; i < matched.length; i++) {
+      const e = matched[i];
       let label: string;
       let insertText: string;
       let filterText: string;
@@ -727,7 +735,7 @@ export class TocCompletionProvider implements vscode.CompletionItemProvider {
       item.range = range;
       item.filterText = filterText;
       item.detail = detail;
-      item.sortText = `${tocSortKey(e.path)} ${e.title}`;
+      item.sortText = `${String(i).padStart(6, '0')} ${e.title}`;
       items.push(item);
     }
     return items;
@@ -786,13 +794,6 @@ export class TocDiagnostics implements vscode.Disposable {
     const docs = vscode.workspace.textDocuments.filter((d) => d.uri.scheme === 'file');
     await Promise.all(docs.map((d) => this.updateDocument(d)));
   }
-}
-
-function tocSortKey(raw: string): string {
-  return raw
-    .split('.')
-    .map((s) => String(Number(s)).padStart(4, '0'))
-    .join('.');
 }
 
 function compareTocPaths(a: string, b: string): number {

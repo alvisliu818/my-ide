@@ -31,11 +31,11 @@ final class MyTocCompletionSupport {
     }
 
     private static final Pattern LINK_TARGET_PATTERN =
-            Pattern.compile("\\[[^\\[\\]\\r\\n]+\\]\\(\\s*toc:([0-9.]*)$");
+            Pattern.compile("\\[[^\\[\\]\\r\\n]+\\]\\(\\s*toc:([-0-9.]*)$");
     private static final Pattern JUMP_FULL_PATTERN =
-            Pattern.compile("\\[toc:([0-9.]*)$");
+            Pattern.compile("\\[toc:([-0-9.]*)$");
     private static final Pattern DEF_FULL_PATTERN =
-            Pattern.compile("\\(toc:([0-9.]*)$");
+            Pattern.compile("\\(toc:([-0-9.]*)$");
 
     @Nullable
     static Ctx detect(@Nullable Document doc, int offset) {
@@ -86,7 +86,7 @@ final class MyTocCompletionSupport {
         return false;
     }
 
-    /** 从补全前缀中提取用户已输入的序号部分（如 `[toc:2.3` → `2.3`，`(toc:` → ``）。 */
+    /** 从补全前缀中提取用户已输入的序号部分（如 `[toc:2.3` → `2.3`，`(toc:-1` → `-1`，`(toc:` → ``）。 */
     @NotNull
     static String trailingPathPrefix(@Nullable String prefix) {
         if (prefix == null) {
@@ -95,7 +95,7 @@ final class MyTocCompletionSupport {
         int i = prefix.length();
         while (i > 0) {
             char c = prefix.charAt(i - 1);
-            if ((c >= '0' && c <= '9') || c == '.') {
+            if ((c >= '0' && c <= '9') || c == '.' || c == '-') {
                 i--;
             } else {
                 break;
