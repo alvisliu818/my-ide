@@ -20,7 +20,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 在 Markdown 编辑器里 Ctrl+Click（或“转到声明”）`[节点名](toc:2.3)` 的任意位置，
+ * 在任意编辑器（Markdown 或代码注释）里 Ctrl+Click（或“转到声明”）`[节点名](toc:2.3)` 的任意位置，
  * 跳转到写入定义 `(toc:2.3:节点名)` 的文件对应行。
  */
 public final class MyTocLinkGotoDeclarationHandler implements GotoDeclarationHandler {
@@ -39,11 +39,13 @@ public final class MyTocLinkGotoDeclarationHandler implements GotoDeclarationHan
         PsiFile psiFile = sourceElement != null
                 ? sourceElement.getContainingFile()
                 : PsiDocumentManager.getInstance(project).getPsiFile(doc);
-        if (psiFile == null || !psiFile.getLanguage().isKindOf(MarkdownLanguage.INSTANCE)) {
+        if (psiFile == null) {
             return null;
         }
+        // 代码注释里的跳转链接按当前行文本匹配；Markdown 额外利用 PSI 链接节点兜底
         String tocPath = findPathAtOffset(doc, offset);
-        if (tocPath == null && sourceElement != null) {
+        if (tocPath == null && sourceElement != null
+                && psiFile.getLanguage().isKindOf(MarkdownLanguage.INSTANCE)) {
             tocPath = findPathFromPsi(sourceElement);
         }
         if (tocPath == null) {
