@@ -533,6 +533,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
   reg('myVscode.tocOutdent', (arg, selected) => toc.editSelected('outdent', arg, selected).catch(errBox));
   reg('myVscode.tocShiftDown', (arg, selected) => toc.shiftDown(arg, selected).catch(errBox));
   reg('myVscode.tocRenumber', (arg, selected) => toc.renumber(arg, selected).catch(errBox));
+  reg('myVscode.tocLocateCursor', () => toc.locateAtCursor().catch(errBox));
+  reg('myVscode.tocLocateVisible', () => toc.locateAtVisible().catch(errBox));
 
   // —— 右键：同名文件系列（纯逻辑在 Kotlin core，这里只做平台接线） ——
 

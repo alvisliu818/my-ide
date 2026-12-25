@@ -1160,6 +1160,57 @@ fun renumberTocFromOne(roots: Array<TocNode>): TocEditPlan {
     return TocEditPlan(true, "", newRoots, changes.toTypedArray())
 }
 
+/** 定位结果：当前行所属的 TOC 树节点；occurrenceIndex = 0 表示节点主定义，>0 表示该节点的「同位置」重复定义。 */
+@JsExport
+data class TocLocateResult(
+    val path: String,
+    val title: String,
+    val file: String,
+    /** 1-based 行号 */
+    val line: Int,
+    val occurrenceIndex: Int,
+)
+
+/**
+ * 在指定文件里定位 [line]（1-based）所属的 TOC 树节点：
+ * 取该文件中定义行号 <= line 的最后一个节点（包含同位置重复定义），
+ * 如果前面没有节点（光标/视口在文件中第一个定义之前），取该文件里第一个节点。
+ * 没有匹配节点时返回 null。
+ */
+@JsExport
+fun locateTocNode(roots: Array<TocNode>, file: String, line: Int): TocLocateResult? {
+    val candidates = ArrayList<TocLocateResult>()
+    fun visit(n: TocNode) {
+        if (!n.placeholder) {
+            val occs = n.occurrences
+            if (occs.isNotEmpty()) {
+                occs.forEachIndexed { idx, occ ->
+                    if (occ.file == file && occ.line > 0) {
+                        candidates.add(TocLocateResult(n.path, occ.title, occ.file, occ.line, idx))
+                    }
+                }
+            } else if (n.file == file && n.line > 0) {
+                candidates.add(TocLocateResult(n.path, n.title, n.file, n.line, 0))
+            }
+        }
+        n.children.forEach { visit(it) }
+    }
+    roots.forEach { visit(it) }
+    if (candidates.isEmpty()) {
+        return null
+    }
+    candidates.sortWith(compareBy<TocLocateResult> { it.line }.thenBy { it.occurrenceIndex })
+    var chosen = candidates.first()
+    for (c in candidates) {
+        if (c.line <= line) {
+            chosen = c
+        } else {
+            break
+        }
+    }
+    return chosen
+}
+
 /**
  * 按「旧位置号 → 新位置号」映射扫描文本，返回所有需要替换的 toc 位置号数字段区间
  * （定义 `(toc:位置号:标题)` 与 Markdown 跳转链接 `](toc:位置号)`）。

@@ -3,6 +3,7 @@ import * as path from 'path';
 import {
   TocDefinitionSpan,
   TocEditPlan,
+  TocLocateResult,
   TocMarker,
   TocNode,
   TocOccurrence,
@@ -13,6 +14,7 @@ import {
   editTocMoveToRoot,
   editTocOutdent,
   editTocShiftDown,
+  locateTocNode,
   renumberTocFromOne,
   scanToc,
   scanTocDefinitionSpans,
@@ -399,6 +401,73 @@ export class TocProvider
     const selected = this.resolveSelectedPaths(arg, selectedArg);
     const plan = renumberTocFromOne(roots);
     await this.applyPlan(plan, selected);
+  }
+
+  /** 工具栏「定位」：编辑器聚焦时按当前光标行定位所属 TOC 节点。 */
+  async locateAtCursor(): Promise<void> {
+    const ed = vscode.window.activeTextEditor;
+    if (!ed || ed.document.uri.scheme !== 'file') {
+      this.showLocateMessage('当前没有激活的文本编辑器');
+      return;
+    }
+    await this.locateInEditor(ed, ed.selection.active.line + 1, '光标');
+  }
+
+  /** 工具栏「定位」：未在编辑器内编辑时，按当前激活文件可视区域顶部定位对应 TOC 节点。 */
+  async locateAtVisible(): Promise<void> {
+    const ed = vscode.window.activeTextEditor;
+    if (!ed || ed.document.uri.scheme !== 'file') {
+      this.showLocateMessage('当前没有激活的文本编辑器');
+      return;
+    }
+    const topLine = ed.visibleRanges.length ? ed.visibleRanges[0].start.line + 1 : ed.selection.active.line + 1;
+    await this.locateInEditor(ed, topLine, '可视位置');
+  }
+
+  private async locateInEditor(editor: vscode.TextEditor, line: number, mode: string): Promise<void> {
+    await this.ready();
+    const rel = this.relativePathFor(editor.document);
+    const hit = locateTocNode(this.treeRoots ?? [], rel, line);
+    if (!hit) {
+      this.showLocateMessage(`当前文件没有可定位的 TOC 节点（${rel}）`);
+      return;
+    }
+    const item = this.findLocateItem(hit);
+    if (!item) {
+      this.showLocateMessage(`找不到 TOC 节点 ${hit.path}`);
+      return;
+    }
+    try {
+      await this.view?.reveal(item, { select: true, focus: false });
+    } catch (e) {
+      this.log.appendLine(`[TOC] 定位 reveal 失败: ${String((e as Error)?.message ?? e)}`);
+    }
+    this.log.appendLine(
+      `[TOC] 定位（${mode}）${rel}:${line} -> ${hit.path} ${hit.title}（定义 ${hit.file}:${hit.line}）`,
+    );
+  }
+
+  private showLocateMessage(message: string): void {
+    this.log.appendLine(`[TOC] 定位失败：${message}`);
+    vscode.window.setStatusBarMessage(`My VS Code：${message}`, 3000);
+  }
+
+  private findLocateItem(hit: TocLocateResult): TocItem | undefined {
+    const stack = [...(this.treeRoots ?? [])];
+    while (stack.length) {
+      const n = stack.pop() as TocNode;
+      if (n.path === hit.path) {
+        if (hit.occurrenceIndex > 0) {
+          const occ = n.occurrences?.[hit.occurrenceIndex];
+          if (occ) {
+            return new TocItem(n, this.uris.get(occ.file) ?? this.fallbackUri(occ.file), occ);
+          }
+        }
+        return new TocItem(n, n.file ? this.uris.get(n.file) ?? this.fallbackUri(n.file) : undefined);
+      }
+      stack.push(...n.children);
+    }
+    return undefined;
   }
 
   /** 右键「下移并空出序号…」：输入 N 后把节点及后续同级节点（含后代）序号整体下移 N，中间空出 N 个空号。 */
