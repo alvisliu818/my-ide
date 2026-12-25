@@ -183,6 +183,15 @@ assert.equal(tocMarkers[3].path, '1.9');
 assert.equal(tocMarkers[4].title, '常见问题');
 assert.equal(tocMarkers[5].path, '2.1');
 assert.equal(tocMarkers[7].path, '3.2');
+const tocSpans = core.scanTocDefinitionSpans(tocText, 'docs/demo.py');
+assert.equal(tocSpans.length, 8, '定义范围数量与 scanToc 一致');
+const firstTocLine = tocText.split('\n')[0];
+const firstStart = firstTocLine.indexOf('(toc:1:总览)');
+assert.equal(tocSpans[0].line, 1);
+assert.equal(tocSpans[0].path, '1');
+assert.equal(tocSpans[0].startColumn, firstStart);
+assert.equal(tocSpans[0].endColumn, firstStart + '(toc:1:总览)'.length);
+assert.equal(tocSpans.filter((s) => s.line === 5).length, 3, '单行多条定义都返回范围');
 
 const tocRoots = core.buildTocTree(tocMarkers);
 assert.equal(tocRoots.length, 3);
