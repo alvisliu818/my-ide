@@ -44,6 +44,11 @@ data class TocNode(
 /** 行内 toc 标记：`toc[1.2][节点名]`（节点名不含方括号与换行）。 */
 private val TOC_MARKER = Regex("""toc\[(\d+(?:\.\d+)*)\]\[([^\[\]\r\n]+)\]""")
 
+/** Markdown 可见链接标记：`[节点名](toc:1.2)`（节点名不含方括号与换行）。 */
+private val TOC_LINK_MARKER = Regex("""\[([^\[\]\r\n]+)\]\(\s*toc:(\d+(?:\.\d+)*)\s*\)""")
+
+private val MARKDOWN_EXTENSIONS = setOf("md", "markdown", "mdx")
+
 /**
  * 这些文件类型是文档/标记语言，里面的代码块（如 HTML 里嵌入的 Python 源码片段）
  * 可能原样包含 `toc[...]` 文本，但并不是注释。对它们只认 `<!-- ... -->` 注释里的标记，
@@ -54,14 +59,23 @@ private val HTML_COMMENT_ONLY_EXTENSIONS = setOf(
     "md", "markdown", "mdx", "rst", "txt",
 )
 
-private fun onlyHtmlCommentMarkers(file: String): Boolean {
+private fun fileExtension(file: String?): String? {
+    if (file == null) {
+        return null
+    }
     val name = file.substringAfterLast('/').substringAfterLast('\\')
     val dot = name.lastIndexOf('.')
     if (dot <= 0 || dot == name.length - 1) {
-        return false
+        return null
     }
-    return name.substring(dot + 1).lowercase() in HTML_COMMENT_ONLY_EXTENSIONS
+    return name.substring(dot + 1).lowercase()
 }
+
+private fun onlyHtmlCommentMarkers(file: String): Boolean =
+    fileExtension(file) in HTML_COMMENT_ONLY_EXTENSIONS
+
+private fun isMarkdownFile(file: String?): Boolean =
+    fileExtension(file) in MARKDOWN_EXTENSIONS
 
 /**
  * 把 HTML 注释 `<!-- ... -->` 之外的所有非换行字符替换成空格（保持文本长度与行号不变），
@@ -111,6 +125,9 @@ internal fun parseTocPath(path: String): IntArray? {
     return segs
 }
 
+/** 把位置路径规范化（如 `01.2` → `1.2`）；非法路径返回 null。 */
+fun normalizeTocPath(path: String): String? = parseTocPath(path)?.joinToString(".")
+
 /** 按数字段做自然序比较（`1.9` 在 `1.10` 之前）。 */
 internal fun compareTocSegments(a: IntArray, b: IntArray): Int {
     val n = minOf(a.size, b.size)
@@ -122,31 +139,295 @@ internal fun compareTocSegments(a: IntArray, b: IntArray): Int {
     return a.size.compareTo(b.size)
 }
 
+private class TocRawMatch(
+    val start: Int,
+    val rawPath: String,
+    val pathStart: Int,
+    val pathEnd: Int,
+    val path: String,
+    val title: String,
+)
+
+private fun isEscapedAt(text: String, index: Int): Boolean {
+    var backslashes = 0
+    var i = index - 1
+    while (i >= 0 && text[i] == '\\') {
+        backslashes++
+        i--
+    }
+    return backslashes % 2 == 1
+}
+
+private fun findLegacyTocMatches(line: String): List<TocRawMatch> {
+    if (!line.contains("toc[")) {
+        return emptyList()
+    }
+    val out = ArrayList<TocRawMatch>()
+    for (m in TOC_MARKER.findAll(line)) {
+        val segs = parseTocPath(m.groupValues[1]) ?: continue
+        val title = m.groupValues[2].trim()
+        if (title.isEmpty()) {
+            continue
+        }
+        val rawPath = m.groupValues[1]
+        val pathStart = m.range.first + 4
+        out.add(TocRawMatch(m.range.first, rawPath, pathStart, pathStart + rawPath.length,
+            segs.joinToString("."), title))
+    }
+    return out
+}
+
+private fun findLinkTocMatches(line: String): List<TocRawMatch> {
+    if (!line.contains("toc:")) {
+        return emptyList()
+    }
+    val out = ArrayList<TocRawMatch>()
+    for (m in TOC_LINK_MARKER.findAll(line)) {
+        val start = m.range.first
+        // Markdown 图片 `![alt](toc:1)` 不是大纲节点
+        if (start > 0 && line[start - 1] == '!') {
+            continue
+        }
+        if (isEscapedAt(line, start)) {
+            continue
+        }
+        val title = m.groupValues[1].trim()
+        if (title.isEmpty()) {
+            continue
+        }
+        val rawPath = m.groupValues[2]
+        val segs = parseTocPath(rawPath) ?: continue
+        // 匹配串形如 [节点名](toc:2.3)，位置号在最后一个 "toc:" 之后
+        val pathStart = m.range.first + m.value.lastIndexOf("toc:") + 4
+        out.add(TocRawMatch(start, rawPath, pathStart, pathStart + rawPath.length,
+            segs.joinToString("."), title))
+    }
+    return out
+}
+
+private fun markdownFenceOpener(s: String, start: Int, end: Int): Pair<Char, Int>? {
+    var i = start
+    var spaces = 0
+    while (i < end && s[i] == ' ' && spaces < 4) {
+        i++
+        spaces++
+    }
+    if (spaces >= 4 || i >= end) {
+        return null
+    }
+    val c = s[i]
+    if (c != '`' && c != '~') {
+        return null
+    }
+    var len = 0
+    while (i + len < end && s[i + len] == c) {
+        len++
+    }
+    if (len < 3) {
+        return null
+    }
+    if (c == '`') {
+        // CommonMark：反引号围栏的信息串里不能再出现反引号
+        var k = i + len
+        while (k < end) {
+            if (s[k] == '`') {
+                return null
+            }
+            k++
+        }
+    }
+    return Pair(c, len)
+}
+
+private fun markdownClosingFence(s: String, start: Int, end: Int, fenceChar: Char, minLen: Int): Boolean {
+    var i = start
+    var spaces = 0
+    while (i < end && s[i] == ' ' && spaces < 4) {
+        i++
+        spaces++
+    }
+    if (spaces >= 4 || i >= end || s[i] != fenceChar) {
+        return false
+    }
+    var len = 0
+    while (i + len < end && s[i + len] == fenceChar) {
+        len++
+    }
+    if (len < minLen) {
+        return false
+    }
+    var k = i + len
+    while (k < end) {
+        if (s[k] != ' ' && s[k] != '\t') {
+            return false
+        }
+        k++
+    }
+    return true
+}
+
+private fun maskInlineCodeSpans(chars: CharArray, source: String, lineStart: Int, lineEnd: Int) {
+    var i = lineStart
+    while (i < lineEnd) {
+        if (source[i] != '`' || isEscapedAt(source, i)) {
+            i++
+            continue
+        }
+        var run = 0
+        while (i + run < lineEnd && source[i + run] == '`') {
+            run++
+        }
+        var j = i + run
+        var closeStart = -1
+        while (j < lineEnd) {
+            if (source[j] == '`') {
+                var k = 0
+                while (j + k < lineEnd && source[j + k] == '`') {
+                    k++
+                }
+                if (k == run) {
+                    closeStart = j
+                    break
+                }
+                j += k
+            } else {
+                j++
+            }
+        }
+        if (closeStart >= 0) {
+            for (k in i until closeStart + run) {
+                if (chars[k] != '\n' && chars[k] != '\r') {
+                    chars[k] = ' '
+                }
+            }
+            i = closeStart + run
+        } else {
+            i += run
+        }
+    }
+}
+
+/**
+ * Markdown 可见链接的搜索文本：保留正文里的 `[节点名](toc:1.2)`，
+ * 把 HTML 注释、围栏代码块、行内代码替换成空格（保持长度与换行不变）。
+ */
+private fun maskMarkdownLinkSearchText(text: String): String {
+    val chars = text.toCharArray()
+    fun blank(from: Int, toExclusive: Int) {
+        val end = minOf(toExclusive, chars.size)
+        var k = maxOf(0, from)
+        while (k < end) {
+            val c = chars[k]
+            if (c != '\n' && c != '\r') {
+                chars[k] = ' '
+            }
+            k++
+        }
+    }
+    // HTML 注释是隐藏内容，不当作可见链接
+    var i = 0
+    while (i < text.length) {
+        val start = text.indexOf("<!--", i)
+        if (start < 0) {
+            break
+        }
+        val close = text.indexOf("-->", start + 4)
+        val end = if (close < 0) text.length else close + 3
+        blank(start, end)
+        i = end
+    }
+    val snapshot = chars.concatToString()
+    var lineStart = 0
+    var fenceChar = '\u0000'
+    var fenceLen = 0
+    while (lineStart <= snapshot.length) {
+        val nl = snapshot.indexOf('\n', lineStart)
+        val lineEnd = if (nl < 0) snapshot.length else nl
+        var contentEnd = lineEnd
+        if (contentEnd > lineStart && snapshot[contentEnd - 1] == '\r') {
+            contentEnd--
+        }
+        if (fenceLen > 0) {
+            blank(lineStart, contentEnd)
+            if (markdownClosingFence(snapshot, lineStart, contentEnd, fenceChar, fenceLen)) {
+                fenceChar = '\u0000'
+                fenceLen = 0
+            }
+        } else {
+            val opener = markdownFenceOpener(snapshot, lineStart, contentEnd)
+            if (opener != null) {
+                blank(lineStart, contentEnd)
+                fenceChar = opener.first
+                fenceLen = opener.second
+            } else {
+                maskInlineCodeSpans(chars, snapshot, lineStart, contentEnd)
+            }
+        }
+        if (nl < 0) {
+            break
+        }
+        lineStart = nl + 1
+    }
+    return chars.concatToString()
+}
+
+private fun trimTrailingCr(line: String): String =
+    if (line.endsWith("\r")) line.substring(0, line.length - 1) else line
+
+private fun scanLegacyTocLines(searchable: String, file: String): Array<TocMarker> {
+    val out = mutableListOf<TocMarker>()
+    val lines = searchable.split("\n")
+    for ((index, raw) in lines.withIndex()) {
+        val line = trimTrailingCr(raw)
+        for (m in findLegacyTocMatches(line)) {
+            out.add(TocMarker(m.path, m.title, file, index + 1))
+        }
+    }
+    return out.toTypedArray()
+}
+
+private fun scanMarkdownToc(text: String, file: String): Array<TocMarker> {
+    val legacyMasked = maskHtmlComments(text)
+    val linkMasked = maskMarkdownLinkSearchText(text)
+    val legacyLines = legacyMasked.split("\n")
+    val linkLines = linkMasked.split("\n")
+    val count = minOf(legacyLines.size, linkLines.size)
+    val out = mutableListOf<TocMarker>()
+    for (index in 0 until count) {
+        val legacyLine = trimTrailingCr(legacyLines[index])
+        val linkLine = trimTrailingCr(linkLines[index])
+        val matches = ArrayList<TocRawMatch>()
+        if (legacyLine.contains("toc[")) {
+            matches.addAll(findLegacyTocMatches(legacyLine))
+        }
+        if (linkLine.contains("toc:")) {
+            matches.addAll(findLinkTocMatches(linkLine))
+        }
+        if (matches.size > 1) {
+            matches.sortBy { it.start }
+        }
+        for (m in matches) {
+            out.add(TocMarker(m.path, m.title, file, index + 1))
+        }
+    }
+    return out.toTypedArray()
+}
+
 /**
  * 扫描整段文本里的全部 toc 标记（按行扫描，行号 1-based）。
+ * 支持两种写法：
+ * - 旧语法 `toc[1.2][节点名]`（文档/标记语言里只认 `<!-- -->` 注释内的）；
+ * - Markdown 可见链接 `[节点名](toc:1.2)`（忽略围栏代码块、行内代码与 HTML 注释）。
  * 只做文本模式匹配，不校验语言注释符；同一行多条标记都会返回。
  */
 @JsExport
 fun scanToc(text: String, file: String): Array<TocMarker> {
-    val out = mutableListOf<TocMarker>()
+    if (isMarkdownFile(file)) {
+        return scanMarkdownToc(text, file)
+    }
     // 文档/标记语言文件里只匹配 `<!-- -->` 注释内的标记，忽略 <pre> 等位置的源码片段
     val searchable = markerSearchText(text, file)
-    val lines = searchable.split("\n")
-    for ((index, raw) in lines.withIndex()) {
-        if (!raw.contains("toc[")) {
-            continue
-        }
-        val line = if (raw.endsWith("\r")) raw.substring(0, raw.length - 1) else raw
-        for (m in TOC_MARKER.findAll(line)) {
-            val segs = parseTocPath(m.groupValues[1]) ?: continue
-            val title = m.groupValues[2].trim()
-            if (title.isEmpty()) {
-                continue
-            }
-            out.add(TocMarker(segs.joinToString("."), title, file, index + 1))
-        }
-    }
-    return out.toTypedArray()
+    return scanLegacyTocLines(searchable, file)
 }
 
 private class TocNodeBuilder(
@@ -725,6 +1006,40 @@ fun computeTocTextEditsForFile(
     changes: Array<TocPathChange>,
 ): Array<TocTextEdit> = computeTocTextEditsInternal(text, changes, file)
 
+private fun collectLegacyTocEdits(searchable: String, map: Map<String, String>, out: MutableList<TocTextEdit>) {
+    val lines = searchable.split("\n")
+    for ((index, rawLine) in lines.withIndex()) {
+        val line = trimTrailingCr(rawLine)
+        if (!line.contains("toc[")) {
+            continue
+        }
+        for (m in findLegacyTocMatches(line)) {
+            val newPath = map[m.path] ?: continue
+            if (m.rawPath == newPath) {
+                continue
+            }
+            out.add(TocTextEdit(index + 1, m.pathStart, m.pathEnd, newPath))
+        }
+    }
+}
+
+private fun collectLinkTocEdits(searchable: String, map: Map<String, String>, out: MutableList<TocTextEdit>) {
+    val lines = searchable.split("\n")
+    for ((index, rawLine) in lines.withIndex()) {
+        val line = trimTrailingCr(rawLine)
+        if (!line.contains("toc:")) {
+            continue
+        }
+        for (m in findLinkTocMatches(line)) {
+            val newPath = map[m.path] ?: continue
+            if (m.rawPath == newPath) {
+                continue
+            }
+            out.add(TocTextEdit(index + 1, m.pathStart, m.pathEnd, newPath))
+        }
+    }
+}
+
 private fun computeTocTextEditsInternal(
     text: String,
     changes: Array<TocPathChange>,
@@ -738,29 +1053,13 @@ private fun computeTocTextEditsInternal(
         map[c.oldPath] = c.newPath
     }
     val out = ArrayList<TocTextEdit>()
-    val searchable = markerSearchText(text, file)
-    val lines = searchable.split("\n")
-    for ((index, rawLine) in lines.withIndex()) {
-        val line = if (rawLine.endsWith("\r")) rawLine.substring(0, rawLine.length - 1) else rawLine
-        if (!line.contains("toc[")) {
-            continue
-        }
-        for (m in TOC_MARKER.findAll(line)) {
-            val segs = parseTocPath(m.groupValues[1]) ?: continue
-            if (m.groupValues[2].trim().isEmpty()) {
-                continue
-            }
-            val oldKey = segs.joinToString(".")
-            val newPath = map[oldKey] ?: continue
-            val rawPath = m.groupValues[1]
-            if (rawPath == newPath) {
-                continue
-            }
-            // 正则固定为 toc[<数字段>][...]，数字段起点 = 匹配起点 + "toc[" 长度
-            val start = m.range.first + 4
-            val end = start + rawPath.length
-            out.add(TocTextEdit(index + 1, start, end, newPath))
-        }
+    if (file != null && isMarkdownFile(file)) {
+        // 旧注释语法与新的可见链接语法都要改写；两者都用等长遮罩文本匹配，行列号直接对应原文
+        collectLegacyTocEdits(maskHtmlComments(text), map, out)
+        collectLinkTocEdits(maskMarkdownLinkSearchText(text), map, out)
+        out.sortWith(compareBy<TocTextEdit> { it.line }.thenBy { it.startColumn })
+        return out.toTypedArray()
     }
+    collectLegacyTocEdits(markerSearchText(text, file), map, out)
     return out.toTypedArray()
 }

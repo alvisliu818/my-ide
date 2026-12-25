@@ -431,6 +431,60 @@ public final class PureSelfTest {
                 "x = 1  # toc[2][A] toc[3][B]\n# toc[0][bad] toc[1][C]\n", "TOC 单行多标记同步改写");
         System.out.println("OK TOC 缩进/取消缩进/拖拽排序 + 自动改序号（环形/重复/占位/单行多标记）正确");
 
+        // 10) Markdown 可见链接语法：[节点名](toc:2.3) 扫描/建树/自动改写；代码块/行内代码/注释/图片不算
+        String tocMd = "# [总览](toc:1)\n"
+                + "## [后置 校验 v2](toc:2.3)\n"
+                + "<!-- toc[2][第二章] -->\n"
+                + "行内示例 `[代码里的](toc:9)` 不算\n"
+                + "```md\n[围栏里的](toc:8)\n```\n"
+                + "![图片](toc:7)\n"
+                + "[另一个](toc:2.3)\n"
+                + "<!-- [注释里的](toc:6) -->\n";
+        TocMarker[] mdMarkers = TocKt.scanToc(tocMd, "docs/demo.md");
+        eq(mdMarkers.length, 4, "markdown 链接语法标记数");
+        eq(mdMarkers[0].getPath(), "1", "markdown 链接位置");
+        eq(mdMarkers[0].getTitle(), "总览", "markdown 链接标题");
+        eq(mdMarkers[0].getLine(), 1, "markdown 链接行号");
+        eq(mdMarkers[1].getPath(), "2.3", "markdown 带空格标题位置");
+        eq(mdMarkers[1].getTitle(), "后置 校验 v2", "markdown 带空格标题保留");
+        eq(mdMarkers[1].getLine(), 2, "markdown 链接行号 2");
+        eq(mdMarkers[2].getPath(), "2", "markdown 旧注释语法兼容");
+        eq(mdMarkers[2].getTitle(), "第二章", "markdown 旧注释标题兼容");
+        eq(mdMarkers[3].getPath(), "2.3", "markdown 重复位置链接");
+        eq(mdMarkers[3].getLine(), 9, "markdown 重复位置行号");
+        TocMarker[] mdNormMarkers = TocKt.scanToc("[前导零](toc:02.3)\n", "docs/demo.markdown");
+        eq(mdNormMarkers.length, 1, "markdown 位置号规范化条数");
+        eq(mdNormMarkers[0].getPath(), "2.3", "markdown 位置号规范化");
+        TocNode[] mdRoots = TocKt.buildTocTree(mdMarkers);
+        eq(mdRoots.length, 2, "markdown 顶层数");
+        eq(mdRoots[1].getPath(), "2", "markdown 旧注释第二章");
+        eq(mdRoots[1].getChildren().length, 1, "markdown 2.3 唯一子节点");
+        TocNode md23 = mdRoots[1].getChildren()[0];
+        eq(md23.getPath(), "2.3", "markdown 2.3 节点");
+        eq(md23.getDuplicates(), 1, "markdown 2.3 重复计数");
+        eq(md23.getOccurrences().length, 2, "markdown 2.3 全部同位置标记");
+        eq(md23.getOccurrences()[0].getTitle(), "后置 校验 v2", "markdown 2.3 主标记标题");
+        eq(md23.getOccurrences()[1].getTitle(), "另一个", "markdown 2.3 重复标记标题");
+        TocEditPlan mdPlan = TocKt.editTocIndent(mdRoots, arr("2"));
+        check(mdPlan.getChanged(), "markdown 链接节点缩进应变化");
+        eq(mdPlan.getRoots().length, 1, "markdown 缩进后顶层 1 个");
+        eq(mdPlan.getRoots()[0].getChildren()[0].getPath(), "1.1", "markdown 缩进后第二章变 1.1");
+        eq(mdPlan.getRoots()[0].getChildren()[0].getChildren()[0].getPath(), "1.1.1",
+                "markdown 缩进后 2.3 变 1.1.1");
+        TocTextEdit[] mdEdits = TocKt.computeTocTextEditsForFile(tocMd, "docs/demo.md", mdPlan.getChanges());
+        eq(mdEdits.length, 3, "markdown 改写旧注释 + 两处链接共 3 处");
+        eq(applyTocEdits(tocMd, mdEdits),
+                "# [总览](toc:1)\n"
+                        + "## [后置 校验 v2](toc:1.1.1)\n"
+                        + "<!-- toc[1.1][第二章] -->\n"
+                        + "行内示例 `[代码里的](toc:9)` 不算\n"
+                        + "```md\n[围栏里的](toc:8)\n```\n"
+                        + "![图片](toc:7)\n"
+                        + "[另一个](toc:1.1.1)\n"
+                        + "<!-- [注释里的](toc:6) -->\n",
+                "markdown 自动改序号结果（代码块/行内代码/图片/注释内链接不变）");
+        System.out.println("OK Markdown 可见链接 [节点名](toc:2.3) 扫描/建树/自动改写正确");
+
         if (failures > 0) {
             System.out.println(failures + " 项断言失败");
             System.exit(1);
