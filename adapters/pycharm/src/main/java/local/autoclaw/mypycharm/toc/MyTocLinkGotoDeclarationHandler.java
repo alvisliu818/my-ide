@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 
 /**
  * 在 Markdown 编辑器里 Ctrl+Click（或“转到声明”）`[节点名](toc:2.3)` 的任意位置，
- * 跳转到写入 `toc[2.3]` 标记的文件对应行。
+ * 跳转到写入定义 `(toc:2.3:节点名)` 或 `toc[2.3]` 的文件对应行。
  */
 public final class MyTocLinkGotoDeclarationHandler implements GotoDeclarationHandler {
     private static final Pattern LINK_PATTERN = Pattern.compile(
