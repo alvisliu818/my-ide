@@ -19,8 +19,9 @@ public final class MyTocToolWindowFactory implements ToolWindowFactory {
     @Override
     public void createToolWindowContent(@NotNull Project project, @NotNull ToolWindow toolWindow) {
         MyTocPanel panel = new MyTocPanel(project, toolWindow);
-        // 单内容工具窗：去掉标题与内容页签的占位文字，标题栏只放定位按钮
+        // 单内容工具窗：标题栏显示 TOC 与定位按钮，去掉内容页签的占位文字
         toolWindow.setTitle("");
+        toolWindow.setStripeTitle("TOC");
         List<AnAction> titleActions = List.of(panel.createLocateAction());
         toolWindow.setTitleActions(titleActions);
         ContentManager cm = toolWindow.getContentManager();
