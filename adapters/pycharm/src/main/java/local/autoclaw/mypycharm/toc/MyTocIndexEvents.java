@@ -14,7 +14,7 @@ import java.util.List;
 /** 在文件保存或 VFS 结构变化（新建/删除/移动）时让项目级 TOC 索引失效，下次补全/检查自动重建。 */
 public final class MyTocIndexEvents {
     public static void install(@NotNull Project project) {
-        project.getMessageBus()
+        ApplicationManager.getApplication().getMessageBus()
                 .connect(project)
                 .subscribe(VirtualFileManager.VFS_CHANGES, new BulkFileListener() {
                     @Override
