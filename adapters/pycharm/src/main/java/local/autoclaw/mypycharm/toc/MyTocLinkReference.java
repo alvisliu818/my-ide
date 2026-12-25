@@ -8,7 +8,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 /**
- * Markdown 链接目标 `toc:2.3` 的解析引用：解析为写入定义 `(toc:2.3:节点名)` 或 `toc[2.3]`
+ * Markdown 链接目标 `toc:2.3` 的解析引用：解析为写入定义 `(toc:2.3:节点名)`
  * 的文件对应行 PSI 元素，让 Ctrl+Click / 跳转到声明直接落到目标定义。
  */
 final class MyTocLinkReference extends PsiReferenceBase<MarkdownLinkDestination> {

@@ -166,5 +166,5 @@ export function editTocMoveToRoot(roots: TocNode[], selected: string[]): TocEdit
 export function editTocShiftDown(roots: TocNode[], targetPath: string, gap: number): TocEditPlan;
 export function editTocDropOn(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
 export function computeTocTextEdits(text: string, changes: TocPathChange[]): TocTextEdit[];
-/** 按文件类型过滤（文档/标记语言只改 HTML 注释内的标记；Markdown 同时改 (toc:序号:标题) 定义与 ](toc:序号) 跳转目标）后计算文本改写。 */
+/** 按文件类型过滤（Markdown 改 (toc:序号:标题) 定义与 ](toc:序号) 跳转目标；HTML/XML 只改注释内定义）后计算文本改写。 */
 export function computeTocTextEditsForFile(text: string, file: string, changes: TocPathChange[]): TocTextEdit[];
