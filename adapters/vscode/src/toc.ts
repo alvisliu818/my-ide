@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import {
+  TocDefinitionSpan,
   TocEditPlan,
   TocMarker,
   TocNode,
@@ -13,6 +14,7 @@ import {
   editTocOutdent,
   editTocShiftDown,
   scanToc,
+  scanTocDefinitionSpans,
 } from './pure';
 
 /** 扫描时排除的目录（依赖、构建产物、IDE 缓存） */
@@ -34,12 +36,23 @@ export class TocItem {
   ) {}
 }
 
+/** 补全候选：项目内一条 toc 定义。 */
+export interface TocCompletionEntry {
+  path: string;
+  title: string;
+  file: string;
+  line: number;
+}
+
 /** 大纲跳转树：扫描工作区文件里的定义 `(toc:1.2:节点名)`（Markdown 里可配 `[节点名](toc:1.2)` 跳转链接），按位置号拼成树，点击跳到对应文件对应行。 */
 export class TocProvider
   implements vscode.TreeDataProvider<TocItem>, vscode.TreeDragAndDropController<TocItem>, vscode.Disposable
 {
   private readonly _onDidChange = new vscode.EventEmitter<TocItem | undefined | void>();
   readonly onDidChangeTreeData = this._onDidChange.event;
+  private readonly _onDidScan = new vscode.EventEmitter<void>();
+  /** 每次扫描完成后触发（补全/重复诊断据此刷新所有打开文档）。 */
+  readonly onDidScan = this._onDidScan.event;
 
   readonly dragMimeTypes = [TOC_MIME];
   readonly dropMimeTypes = [TOC_MIME];
@@ -47,6 +60,8 @@ export class TocProvider
   /** null 表示尚未扫描（或刷新后待重扫） */
   private treeRoots: TocNode[] | null = null;
   private uris = new Map<string, vscode.Uri>();
+  /** 最近一次扫描到的全部定义标记（含重复位置），供补全/重复诊断使用 */
+  private markers: TocMarker[] = [];
   /** 上次扫描命中的文件 URI（用于判断编辑某个文档是否值得重扫） */
   private hitUris = new Set<string>();
   private scanning: Promise<void> | null = null;
@@ -60,6 +75,7 @@ export class TocProvider
 
   dispose(): void {
     this._onDidChange.dispose();
+    this._onDidScan.dispose();
   }
 
   attachView(view: vscode.TreeView<TocItem>): void {
@@ -128,7 +144,9 @@ export class TocProvider
   private async scan(): Promise<void> {
     const folders = vscode.workspace.workspaceFolders ?? [];
     if (!folders.length) {
+      this.markers = [];
       this.treeRoots = [];
+      this._onDidScan.fire();
       return;
     }
     const started = Date.now();
@@ -137,7 +155,9 @@ export class TocProvider
       files = await vscode.workspace.findFiles('**/*', EXCLUDE_GLOB, MAX_FILES);
     } catch (e) {
       this.log.appendLine(`[TOC] 枚举文件失败: ${String((e as Error)?.message ?? e)}`);
+      this.markers = [];
       this.treeRoots = [];
+      this._onDidScan.fire();
       return;
     }
     const markers: TocMarker[] = [];
@@ -181,6 +201,7 @@ export class TocProvider
     }
     this.uris = uris;
     this.hitUris = hitUris;
+    this.markers = markers;
     try {
       this.treeRoots = buildTocTree(markers);
     } catch (e) {
@@ -190,6 +211,59 @@ export class TocProvider
     this.log.appendLine(
       `[TOC] 扫描 ${files.length} 个文件，命中 ${markers.length} 条标记，顶层节点 ${this.treeRoots.length} 个（${Date.now() - started}ms）`,
     );
+    this._onDidScan.fire();
+  }
+
+  /** 文档在工作区内的相对路径；未在工作区中时退回文件名（供 core 判断扩展名）。 */
+  relativePathFor(document: vscode.TextDocument): string {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    return relPathOf(document.uri, folders) ?? path.basename(document.uri.fsPath);
+  }
+
+  /** 补全候选：缓存的项目定义（排除当前文档旧快照）+ 当前文档实时定义。 */
+  async completionEntriesFor(document: vscode.TextDocument): Promise<TocCompletionEntry[]> {
+    await this.ready();
+    const rel = this.relativePathFor(document);
+    const out: TocCompletionEntry[] = [];
+    const seen = new Set<string>();
+    for (const m of this.markers) {
+      if (m.file === rel) {
+        continue;
+      }
+      const key = `${m.path}\u0000${m.title}\u0000${m.file}\u0000${m.line}`;
+      if (seen.add(key)) {
+        out.push({ path: m.path, title: m.title, file: m.file, line: m.line });
+      }
+    }
+    for (const sp of scanTocDefinitionSpans(document.getText(), rel)) {
+      const key = `${sp.path}\u0000${sp.title}\u0000${rel}\u0000${sp.line}`;
+      if (seen.add(key)) {
+        out.push({ path: sp.path, title: sp.title, file: rel, line: sp.line });
+      }
+    }
+    out.sort((a, b) => compareTocPaths(a.path, b.path) || a.line - b.line || a.title.localeCompare(b.title));
+    return out;
+  }
+
+  /** 位置号 -> 全部定义位置（其他文件缓存 + 当前文档实时），供重复定义诊断使用。 */
+  async occurrencesFor(document: vscode.TextDocument): Promise<Map<string, TocOccurrence[]>> {
+    await this.ready();
+    const rel = this.relativePathFor(document);
+    const out = new Map<string, TocOccurrence[]>();
+    for (const m of this.markers) {
+      if (m.file === rel) {
+        continue;
+      }
+      const list = out.get(m.path) ?? [];
+      list.push({ title: m.title, file: m.file, line: m.line });
+      out.set(m.path, list);
+    }
+    for (const sp of scanTocDefinitionSpans(document.getText(), rel)) {
+      const list = out.get(sp.path) ?? [];
+      list.push({ title: sp.title, file: rel, line: sp.line });
+      out.set(sp.path, list);
+    }
+    return out;
   }
 
   async getChildren(element?: TocItem): Promise<TocItem[]> {
@@ -571,6 +645,166 @@ export class TocDocumentLinkProvider implements vscode.DocumentLinkProvider, vsc
     }
     return links;
   }
+}
+
+type TocCompletionMode = 'jump' | 'link' | 'def';
+
+interface TocCompletionContext {
+  mode: TocCompletionMode;
+  partial: string;
+  /** 行内替换起始列（0-based）：jump 从 `[` 起、def 从 `(` 起、link 从目标前缀起。 */
+  replaceStart: number;
+}
+
+/** 与 PyCharm 一致：`[toc:2.3` 补完整跳转链接，`[文字](toc:2.3` 只补目标，`(toc:2.3` 补完整定义。 */
+function detectTocCompletion(
+  document: vscode.TextDocument,
+  position: vscode.Position,
+): TocCompletionContext | undefined {
+  const before = document.lineAt(position.line).text.slice(0, position.character);
+  let m = /\[[^\[\]\r\n]+\]\(\s*toc:([0-9.]*)$/.exec(before);
+  if (m) {
+    return { mode: 'link', partial: m[1], replaceStart: m.index + m[0].length - m[1].length };
+  }
+  m = /\[toc:([0-9.]*)$/.exec(before);
+  if (m) {
+    return { mode: 'jump', partial: m[1], replaceStart: m.index };
+  }
+  m = /\(toc:([0-9.]*)$/.exec(before);
+  if (m) {
+    return { mode: 'def', partial: m[1], replaceStart: m.index };
+  }
+  return undefined;
+}
+
+/** TOC 输入补全：候选来自工作区已有定义 + 当前文档实时定义，输入序号自动过滤。 */
+export class TocCompletionProvider implements vscode.CompletionItemProvider {
+  constructor(private readonly toc: TocProvider) {}
+
+  async provideCompletionItems(
+    document: vscode.TextDocument,
+    position: vscode.Position,
+    token: vscode.CancellationToken,
+  ): Promise<vscode.CompletionItem[]> {
+    const ctx = detectTocCompletion(document, position);
+    if (!ctx) {
+      return [];
+    }
+    const entries = await this.toc.completionEntriesFor(document);
+    if (token.isCancellationRequested) {
+      return [];
+    }
+    const matched = entries.filter((e) => !ctx.partial || e.path.startsWith(ctx.partial));
+    const range = new vscode.Range(new vscode.Position(position.line, ctx.replaceStart), position);
+    const items: vscode.CompletionItem[] = [];
+    const seen = new Set<string>();
+    for (const e of matched) {
+      let label: string;
+      let insertText: string;
+      let filterText: string;
+      let detail: string;
+      if (ctx.mode === 'link') {
+        label = `${e.path} ${e.title}`;
+        insertText = e.path;
+        filterText = `${e.path} ${e.title}`;
+        detail = `跳转 · ${e.file}:${e.line}`;
+      } else if (ctx.mode === 'jump') {
+        label = `[${e.title}](toc:${e.path})`;
+        insertText = label;
+        filterText = `[toc:${e.path} ${e.title}`;
+        detail = `跳转 · ${e.file}:${e.line}`;
+      } else {
+        label = `(toc:${e.path}:${e.title})`;
+        insertText = label;
+        filterText = `(toc:${e.path} ${e.title}`;
+        detail = `定义 · ${e.file}:${e.line}`;
+      }
+      if (!seen.add(insertText)) {
+        continue;
+      }
+      const item = new vscode.CompletionItem(label, vscode.CompletionItemKind.Reference);
+      item.insertText = insertText;
+      item.range = range;
+      item.filterText = filterText;
+      item.detail = detail;
+      item.sortText = `${tocSortKey(e.path)} ${e.title}`;
+      items.push(item);
+    }
+    return items;
+  }
+}
+
+/** 重复定义诊断：同一位置号在项目内出现多处时，在每处定义上显示 Warning。 */
+export class TocDiagnostics implements vscode.Disposable {
+  private readonly collection = vscode.languages.createDiagnosticCollection('myVscode.toc');
+
+  constructor(private readonly toc: TocProvider) {}
+
+  dispose(): void {
+    this.collection.dispose();
+  }
+
+  removeDocument(document: vscode.TextDocument): void {
+    this.collection.delete(document.uri);
+  }
+
+  async updateDocument(document: vscode.TextDocument): Promise<void> {
+    if (document.uri.scheme !== 'file') {
+      return;
+    }
+    const text = document.getText();
+    if (!text.includes('(toc:')) {
+      this.collection.delete(document.uri);
+      return;
+    }
+    const rel = this.toc.relativePathFor(document);
+    const spans = scanTocDefinitionSpans(text, rel);
+    if (!spans.length) {
+      this.collection.delete(document.uri);
+      return;
+    }
+    const occurrences = await this.toc.occurrencesFor(document);
+    const diags: vscode.Diagnostic[] = [];
+    for (const sp of spans) {
+      const list = occurrences.get(sp.path);
+      if (!list || list.length < 2) {
+        continue;
+      }
+      const line = Math.max(0, sp.line - 1);
+      const range = new vscode.Range(line, sp.startColumn, line, sp.endColumn);
+      const shown = list.slice(0, 8).map((o) => `${o.file}:${o.line}  ${o.title}`).join('\n');
+      const more = list.length > 8 ? `\n… 共 ${list.length} 处` : '';
+      const message = `TOC 位置 [${sp.path}] 重复定义（${list.length} 处）\n${shown}${more}`;
+      const d = new vscode.Diagnostic(range, message, vscode.DiagnosticSeverity.Warning);
+      d.source = 'My VS Code TOC';
+      diags.push(d);
+    }
+    this.collection.set(document.uri, diags);
+  }
+
+  async updateAllOpen(): Promise<void> {
+    const docs = vscode.workspace.textDocuments.filter((d) => d.uri.scheme === 'file');
+    await Promise.all(docs.map((d) => this.updateDocument(d)));
+  }
+}
+
+function tocSortKey(raw: string): string {
+  return raw
+    .split('.')
+    .map((s) => String(Number(s)).padStart(4, '0'))
+    .join('.');
+}
+
+function compareTocPaths(a: string, b: string): number {
+  const sa = a.split('.').map((s) => Number(s));
+  const sb = b.split('.').map((s) => Number(s));
+  const n = Math.min(sa.length, sb.length);
+  for (let i = 0; i < n; i++) {
+    if (sa[i] !== sb[i]) {
+      return sa[i] - sb[i];
+    }
+  }
+  return sa.length - sb.length;
 }
 
 function normalizeTocPath(raw: string): string {

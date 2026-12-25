@@ -14,7 +14,7 @@ import {
 } from './pure';
 import { registerPathCompletions } from './completion';
 import { GraphProvider, openCommit as graphOpenCommit } from './graph';
-import { TocDocumentLinkProvider, TocProvider } from './toc';
+import { TocCompletionProvider, TocDiagnostics, TocDocumentLinkProvider, TocProvider } from './toc';
 import { installMarkdownPreviewTop, layoutMarkdownPreviewTop } from './markdown';
 
 type RepoBag = { repo?: BindingRepo; entries: { entry: StatusEntry; group: string }[] };
@@ -54,6 +54,57 @@ export function activate(ctx: vscode.ExtensionContext): void {
     tocLinks,
     vscode.languages.registerDocumentLinkProvider({ scheme: 'file' }, tocLinks),
   );
+  const tocCompletion = new TocCompletionProvider(toc);
+  ctx.subscriptions.push(
+    vscode.languages.registerCompletionItemProvider(
+      { scheme: 'file' },
+      tocCompletion,
+      '[',
+      '(',
+      ':',
+      '.',
+      '0',
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+      '6',
+      '7',
+      '8',
+      '9',
+    ),
+  );
+  const tocDiagnostics = new TocDiagnostics(toc);
+  ctx.subscriptions.push(tocDiagnostics);
+  let tocDiagTimer: NodeJS.Timeout | undefined;
+  const refreshTocDiagnosticsSoon = (delay = 350): void => {
+    if (tocDiagTimer) {
+      clearTimeout(tocDiagTimer);
+    }
+    tocDiagTimer = setTimeout(() => {
+      tocDiagTimer = undefined;
+      void tocDiagnostics.updateAllOpen();
+    }, delay);
+  };
+  ctx.subscriptions.push({
+    dispose: () => {
+      if (tocDiagTimer) {
+        clearTimeout(tocDiagTimer);
+        tocDiagTimer = undefined;
+      }
+    },
+  });
+  ctx.subscriptions.push(
+    toc.onDidScan(() => refreshTocDiagnosticsSoon(50)),
+    vscode.workspace.onDidOpenTextDocument((doc) => {
+      void tocDiagnostics.updateDocument(doc);
+    }),
+    vscode.workspace.onDidCloseTextDocument((doc) => {
+      tocDiagnostics.removeDocument(doc);
+    }),
+  );
+  void toc.ready().then(() => tocDiagnostics.updateAllOpen());
   let tocTimer: NodeJS.Timeout | undefined;
   const refreshTocSoon = (delay = 800): void => {
     if (tocTimer) {
@@ -162,7 +213,10 @@ export function activate(ctx: vscode.ExtensionContext): void {
     tocWatcher,
     tocWatcher.onDidCreate(() => refreshTocSoon()),
     tocWatcher.onDidDelete(() => refreshTocSoon()),
-    vscode.workspace.onDidSaveTextDocument(() => refreshTocSoon()),
+    vscode.workspace.onDidSaveTextDocument(() => {
+      refreshTocSoon();
+      refreshTocDiagnosticsSoon(120);
+    }),
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (
         e.contentChanges.length > 0 &&
@@ -171,6 +225,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
         toc.isRelevantDocument(e.document)
       ) {
         refreshTocSoon(500);
+        refreshTocDiagnosticsSoon();
       }
     }),
   );

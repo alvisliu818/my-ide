@@ -8,6 +8,7 @@ import local.autoclaw.core.ParsedStatus;
 import local.autoclaw.core.RelPathMatch;
 import local.autoclaw.core.StatusEntry;
 import local.autoclaw.core.StatusKt;
+import local.autoclaw.core.TocDefinitionSpan;
 import local.autoclaw.core.TocEditPlan;
 import local.autoclaw.core.TocKt;
 import local.autoclaw.core.TocMarker;
@@ -279,6 +280,20 @@ public final class PureSelfTest {
         eq(TocKt.scanToc(oldSyntaxText, "docs/old.py").length, 0, "旧 toc[...] 语法不再识别");
         eq(TocKt.computeTocTextEditsForFile(oldSyntaxText, "docs/old.md",
                 new TocPathChange[]{new TocPathChange("1", "2")}).length, 0, "旧 toc[...] 语法不再改写");
+        // 定义范围（供编辑器重复定义告警使用）：行号、UTF-16 列区间与遮罩规则必须和 scanToc 一致
+        TocDefinitionSpan[] tocSpans = TocKt.scanTocDefinitionSpans(tocText, "docs/demo.py");
+        eq(tocSpans.length, 8, "toc 定义范围数量");
+        String firstTocLine = tocText.split("\n", -1)[0];
+        eq(tocSpans[0].getPath(), "1", "toc 定义范围位置");
+        eq(tocSpans[0].getLine(), 1, "toc 定义范围行号");
+        eq(tocSpans[0].getStartColumn(), firstTocLine.indexOf("(toc:1:总览)"), "toc 定义范围起始列");
+        eq(tocSpans[0].getEndColumn(), firstTocLine.indexOf("(toc:1:总览)") + "(toc:1:总览)".length(), "toc 定义范围结束列");
+        long line5Spans = java.util.Arrays.stream(tocSpans).filter(s -> s.getLine() == 5).count();
+        eq((int) line5Spans, 3, "toc 单行多定义范围都返回");
+        TocDefinitionSpan[] tocHtmlSpans = TocKt.scanTocDefinitionSpans(tocHtml, "docs/demo.html");
+        eq(tocHtmlSpans.length, 1, "html 定义范围只含注释内标记");
+        eq(tocHtmlSpans[0].getLine(), 5, "html 定义范围行号");
+        eq(tocHtmlSpans[0].getStartColumn(), 5, "html 定义范围起始列");
         System.out.println("OK TOC 标记解析 + 大纲树组装（数字排序/占位/重复）正确");
 
         // 9) TOC 树编辑：缩进 / 取消缩进 / 拖拽排序自动改序号 + 文本改写（含环形编号交换/重复标记/单行多标记）

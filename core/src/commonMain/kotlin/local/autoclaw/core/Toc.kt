@@ -23,6 +23,19 @@ data class TocOccurrence(
     val line: Int,
 )
 
+/** 定义标记在文本中的位置范围（用于编辑器重复定义告警/诊断）。 */
+@JsExport
+data class TocDefinitionSpan(
+    val path: String,
+    val title: String,
+    /** 1-based 行号 */
+    val line: Int,
+    /** 0-based 行内起始列（UTF-16） */
+    val startColumn: Int,
+    /** 0-based 行内结束列（不含） */
+    val endColumn: Int,
+)
+
 /** 大纲树节点。 */
 @JsExport
 data class TocNode(
@@ -137,6 +150,7 @@ internal fun compareTocSegments(a: IntArray, b: IntArray): Int {
 
 private class TocRawMatch(
     val start: Int,
+    val end: Int,
     val rawPath: String,
     val pathStart: Int,
     val pathEnd: Int,
@@ -176,7 +190,7 @@ private fun findDefinitionTocMatches(line: String): List<TocRawMatch> {
         val segs = parseTocPath(rawPath) ?: continue
         // 匹配串形如 (toc:2.3:节点名)，位置号在 "toc:" 之后
         val pathStart = m.range.first + m.value.indexOf("toc:") + 4
-        out.add(TocRawMatch(start, rawPath, pathStart, pathStart + rawPath.length,
+        out.add(TocRawMatch(start, m.range.last + 1, rawPath, pathStart, pathStart + rawPath.length,
             segs.joinToString("."), title))
     }
     return out
@@ -204,7 +218,7 @@ private fun findLinkTocMatches(line: String): List<TocRawMatch> {
         val segs = parseTocPath(rawPath) ?: continue
         // 匹配串形如 [节点名](toc:2.3)，位置号在最后一个 "toc:" 之后
         val pathStart = m.range.first + m.value.lastIndexOf("toc:") + 4
-        out.add(TocRawMatch(start, rawPath, pathStart, pathStart + rawPath.length,
+        out.add(TocRawMatch(start, m.range.last + 1, rawPath, pathStart, pathStart + rawPath.length,
             segs.joinToString("."), title))
     }
     return out
@@ -405,6 +419,39 @@ private fun scanDefinitionTocLines(searchable: String, file: String): Array<TocM
 fun scanToc(text: String, file: String): Array<TocMarker> {
     val searchable = if (isMarkdownFile(file)) maskMarkdownLinkSearchText(text) else markerSearchText(text, file)
     return scanDefinitionTocLines(searchable, file)
+}
+
+private fun scanDefinitionSpans(searchable: String): Array<TocDefinitionSpan> {
+    val out = ArrayList<TocDefinitionSpan>()
+    var lineStart = 0
+    var lineNo = 1
+    while (lineStart <= searchable.length) {
+        val nl = searchable.indexOf('\n', lineStart)
+        val lineEnd = if (nl < 0) searchable.length else nl
+        var contentEnd = lineEnd
+        if (contentEnd > lineStart && searchable[contentEnd - 1] == '\r') {
+            contentEnd--
+        }
+        val line = searchable.substring(lineStart, contentEnd)
+        if (line.contains("(toc:")) {
+            for (m in findDefinitionTocMatches(line)) {
+                out.add(TocDefinitionSpan(m.path, m.title, lineNo, m.start, m.end))
+            }
+        }
+        if (nl < 0) {
+            break
+        }
+        lineStart = nl + 1
+        lineNo++
+    }
+    return out.toTypedArray()
+}
+
+/** 扫描整段文本里的全部 toc 定义位置范围（行列号按原文本，1-based 行 / 0-based UTF-16 列）。 */
+@JsExport
+fun scanTocDefinitionSpans(text: String, file: String): Array<TocDefinitionSpan> {
+    val searchable = if (isMarkdownFile(file)) maskMarkdownLinkSearchText(text) else markerSearchText(text, file)
+    return scanDefinitionSpans(searchable)
 }
 
 private class TocNodeBuilder(

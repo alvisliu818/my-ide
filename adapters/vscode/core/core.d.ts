@@ -116,6 +116,17 @@ export interface TocOccurrence {
   line: number;
 }
 
+export interface TocDefinitionSpan {
+  path: string;
+  title: string;
+  /** 1-based 行号 */
+  line: number;
+  /** 0-based 行内起始列（UTF-16） */
+  startColumn: number;
+  /** 0-based 行内结束列（不含） */
+  endColumn: number;
+}
+
 export interface TocNode {
   path: string;
   title: string;
@@ -132,6 +143,8 @@ export interface TocNode {
 }
 
 export function scanToc(text: string, file: string): TocMarker[];
+/** 扫描全部 toc 定义并返回行内位置范围（Markdown/HTML 遵循与 scanToc 相同的可见性规则）。 */
+export function scanTocDefinitionSpans(text: string, file: string): TocDefinitionSpan[];
 export function buildTocTree(markers: TocMarker[]): TocNode[];
 
 export interface TocPathChange {

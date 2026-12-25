@@ -6,6 +6,7 @@ import com.intellij.openapi.fileEditor.FileEditorManagerListener;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.startup.ProjectActivity;
 import com.intellij.openapi.vfs.VirtualFile;
+import local.autoclaw.mypycharm.toc.MyTocIndexEvents;
 import kotlin.Unit;
 import kotlin.coroutines.Continuation;
 import org.jetbrains.annotations.NotNull;
@@ -15,6 +16,7 @@ public final class MyStartup implements ProjectActivity {
     @Override
     public Object execute(@NotNull Project project, @NotNull Continuation<? super Unit> continuation) {
         MyReposService.getInstance(project).bootstrap();
+        MyTocIndexEvents.install(project);
         project.getMessageBus()
                 .connect(project)
                 .subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, new MarkdownEditorListener(project));
