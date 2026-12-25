@@ -2,6 +2,8 @@ package local.autoclaw.mypycharm.toc;
 
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.ActionToolbar;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
@@ -10,7 +12,9 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
+import com.intellij.openapi.editor.VisualPosition;
 import com.intellij.openapi.editor.event.DocumentEvent;
 import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
@@ -43,6 +47,7 @@ import com.intellij.ui.components.JBScrollPane;
 import com.intellij.util.Alarm;
 import local.autoclaw.core.TocEditPlan;
 import local.autoclaw.core.TocKt;
+import local.autoclaw.core.TocLocateResult;
 import local.autoclaw.core.TocMarker;
 import local.autoclaw.core.TocNode;
 import local.autoclaw.core.TocOccurrence;
@@ -61,6 +66,8 @@ import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
+import java.awt.Component;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.StringSelection;
@@ -195,7 +202,14 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             }
         });
 
-        // 不放工具栏（刷新、缩进/取消缩进入口都在树右键菜单里；Tab/Shift+Tab 快捷键直接操作）
+        // 工具栏只放定位按钮；刷新、缩进/取消缩进等编辑入口在树右键菜单里（Tab/Shift+Tab 快捷键直接操作）
+        DefaultActionGroup toolbarGroup = new DefaultActionGroup();
+        toolbarGroup.add(new LocateAction());
+        ActionToolbar toolbar = ActionManager.getInstance()
+                .createActionToolbar("MyPycharmTocToolbar", toolbarGroup, true);
+        toolbar.setTargetComponent(tree);
+        setToolbar(toolbar.getComponent());
+
         DefaultActionGroup popupGroup = new DefaultActionGroup();
         popupGroup.add(new IndentAction());
         popupGroup.add(new OutdentAction());
@@ -521,6 +535,77 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             }
         }
         return path;
+    }
+
+    /** 工具栏「定位」：在编辑器里时按当前光标行定位所属 TOC 节点；否则按激活文件可视区域顶部定位。 */
+    private void locateCurrent() {
+        if (project.isDisposed()) {
+            return;
+        }
+        Editor editor = FileEditorManager.getInstance(project).getSelectedTextEditor();
+        if (editor == null) {
+            MyUi.info(project, "My Pycharm：当前没有激活的文本编辑器");
+            return;
+        }
+        VirtualFile vf = FileDocumentManager.getInstance().getFile(editor.getDocument());
+        if (vf == null) {
+            MyUi.info(project, "My Pycharm：当前激活的编辑器没有对应文件");
+            return;
+        }
+        String rel = relPathOf(vf, project.getBasePath());
+        boolean editing = isEditorFocused(editor);
+        int line;
+        String mode;
+        if (editing) {
+            line = editor.getCaretModel().getLogicalPosition().line + 1;
+            mode = "光标";
+        } else {
+            Rectangle area = editor.getScrollingModel().getVisibleArea();
+            int visualTop = editor.yToVisualLine(area.y);
+            int logicalTop = editor.visualToLogicalPosition(new VisualPosition(Math.max(0, visualTop), 0)).line;
+            line = Math.max(1, logicalTop + 1);
+            mode = "可视位置";
+        }
+        TocLocateResult hit = TocKt.locateTocNode(currentRoots, rel, line);
+        if (hit == null) {
+            MyUi.info(project, "My Pycharm：当前文件里没有可定位的 TOC 节点（" + rel + "）");
+            return;
+        }
+        DefaultMutableTreeNode target = findLocateTarget(hit);
+        if (target == null) {
+            MyUi.info(project, "My Pycharm：找不到 TOC 节点 " + hit.getPath());
+            return;
+        }
+        TreePath tp = new TreePath(target.getPath());
+        tree.makeVisible(tp);
+        tree.setSelectionPath(tp);
+        tree.scrollPathToVisible(tp);
+        LOG.info("[my-pycharm] [TOC] 定位（" + mode + "）" + rel + ":" + line + " -> " + hit.getPath()
+                + " " + hit.getTitle() + "（定义 " + hit.getFile() + ":" + hit.getLine() + "）");
+    }
+
+    private static boolean isEditorFocused(Editor editor) {
+        Component focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+        return focus != null && SwingUtilities.isDescendingFrom(focus, editor.getContentComponent());
+    }
+
+    @Nullable
+    private DefaultMutableTreeNode findLocateTarget(TocLocateResult hit) {
+        DefaultMutableTreeNode main = findNodeByPath(hit.getPath());
+        if (main == null) {
+            return null;
+        }
+        if (hit.getOccurrenceIndex() > 0) {
+            for (int i = 0; i < main.getChildCount(); i++) {
+                Object child = main.getChildAt(i);
+                if (child instanceof TocOccurrenceNode on
+                        && on.occurrence.getFile().equals(hit.getFile())
+                        && on.occurrence.getLine() == hit.getLine()) {
+                    return on;
+                }
+            }
+        }
+        return main;
     }
 
     private void openNode(TocTreeNode tn, boolean focusEditor) {
@@ -948,6 +1033,28 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         @Override
         public void actionPerformed(@NotNull AnActionEvent e) {
             renumberToc();
+        }
+    }
+
+    private final class LocateAction extends AnAction {
+        LocateAction() {
+            super("定位", "定位当前光标所在 TOC 节点；未在编辑器内时定位激活文件可视位置对应的节点",
+                    AllIcons.General.Locate);
+        }
+
+        @Override
+        public ActionUpdateThread getActionUpdateThread() {
+            return ActionUpdateThread.EDT;
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            e.getPresentation().setEnabled(!project.isDisposed());
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            locateCurrent();
         }
     }
 

@@ -12,6 +12,7 @@ import local.autoclaw.core.StatusKt;
 import local.autoclaw.core.TocDefinitionSpan;
 import local.autoclaw.core.TocEditPlan;
 import local.autoclaw.core.TocKt;
+import local.autoclaw.core.TocLocateResult;
 import local.autoclaw.core.TocMarker;
 import local.autoclaw.core.TocNode;
 import local.autoclaw.core.TocPathChange;
@@ -26,6 +27,7 @@ import local.autoclaw.core.WrapperScriptKt;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -710,6 +712,38 @@ public final class PureSelfTest {
         check(renumberAgain.getMessage() != null && !renumberAgain.getMessage().isEmpty(),
                 "已连续编号应给出提示");
         System.out.println("OK TOC 结构编辑保留起始号/空号 + 冲突顺移 + 从 1 重新编号正确");
+
+        // 13) 定位：当前光标/可视行所属节点（含同位置重复定义、首个定义之前回退）
+        String locA = "# 头部正文\n(toc:1:第一章)\n正文\n(toc:1.1:小节)\n正文\n(toc:2:第二章)\n";
+        String locB = "(toc:1.1:重复小节)\n";
+        List<TocMarker> locMarkers = new ArrayList<>();
+        locMarkers.addAll(Arrays.asList(TocKt.scanToc(locA, "docs/a.md")));
+        locMarkers.addAll(Arrays.asList(TocKt.scanToc(locB, "docs/b.md")));
+        TocNode[] locRoots = TocKt.buildTocTree(locMarkers.toArray(new TocMarker[0]));
+        TocLocateResult locBefore = TocKt.locateTocNode(locRoots, "docs/a.md", 1);
+        check(locBefore != null, "定位：第一个定义之前应回退到该文件第一个节点");
+        eq(locBefore.getPath(), "1", "定位：首个定义之前回退到 1");
+        eq(locBefore.getLine(), 2, "定位：首个定义之前回退到定义所在行 2");
+        eq(locBefore.getOccurrenceIndex(), 0, "定位：主定义 occurrenceIndex=0");
+        TocLocateResult locAfterRoot = TocKt.locateTocNode(locRoots, "docs/a.md", 3);
+        eq(locAfterRoot.getPath(), "1", "定位：第 3 行归属上一节点 1（第一章）");
+        TocLocateResult locExact = TocKt.locateTocNode(locRoots, "docs/a.md", 4);
+        eq(locExact.getPath(), "1.1", "定位：第 4 行命中定义行 1.1");
+        TocLocateResult locSection = TocKt.locateTocNode(locRoots, "docs/a.md", 5);
+        eq(locSection.getPath(), "1.1", "定位：第 5 行仍归属 1.1 小节");
+        eq(locSection.getLine(), 4, "定位：归属节点定义行 4");
+        TocLocateResult locSecond = TocKt.locateTocNode(locRoots, "docs/a.md", 6);
+        eq(locSecond.getPath(), "2", "定位：第 6 行命中第二章");
+        TocLocateResult locTail = TocKt.locateTocNode(locRoots, "docs/a.md", 100);
+        eq(locTail.getPath(), "2", "定位：末尾行归属最后一个节点 2");
+        TocLocateResult locDup = TocKt.locateTocNode(locRoots, "docs/b.md", 1);
+        check(locDup != null, "定位：重复定义文件应命中所属路径");
+        eq(locDup.getPath(), "1.1", "定位：重复定义归属同一路径 1.1");
+        eq(locDup.getOccurrenceIndex(), 1, "定位：命中的是同位置重复项索引 1");
+        eq(locDup.getFile(), "docs/b.md", "定位：保留重复定义所在文件");
+        eq(locDup.getLine(), 1, "定位：保留重复定义所在行");
+        check(TocKt.locateTocNode(locRoots, "docs/none.md", 10) == null, "定位：无 TOC 文件返回空");
+        System.out.println("OK TOC 定位当前行所属节点（含同位置重复项与首定义前回退）正确");
 
         if (failures > 0) {
             System.out.println(failures + " 项断言失败");

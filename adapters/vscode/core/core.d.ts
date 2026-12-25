@@ -214,6 +214,19 @@ export function editTocShiftDown(roots: TocNode[], targetPath: string, gap: numb
 export function editTocDropOn(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
 /** 整棵树从 1 开始按当前顺序逐层连续重新编号（不保留空号与负数）。 */
 export function renumberTocFromOne(roots: TocNode[]): TocEditPlan;
+
+export interface TocLocateResult {
+  path: string;
+  title: string;
+  file: string;
+  /** 1-based 行号 */
+  line: number;
+  /** 0 = 节点主定义；>0 = 该节点的「同位置」重复定义索引 */
+  occurrenceIndex: number;
+}
+
+/** 定位指定文件内 line（1-based）所属的 TOC 节点：取 <= line 的最后一个定义，前面没有时取该文件第一个定义。 */
+export function locateTocNode(roots: TocNode[], file: string, line: number): TocLocateResult | null;
 export function computeTocTextEdits(text: string, changes: TocPathChange[]): TocTextEdit[];
 /** 按文件类型过滤（Markdown 改 (toc:序号:标题) 定义与 ](toc:序号) 跳转目标；HTML/XML 只改注释内定义）后计算文本改写。 */
 export function computeTocTextEditsForFile(text: string, file: string, changes: TocPathChange[]): TocTextEdit[];

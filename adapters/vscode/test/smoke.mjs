@@ -625,4 +625,26 @@ assert.equal(renumberAgain.changed, false);
 assert.ok(renumberAgain.message.length > 0);
 console.log('✓ TOC 结构编辑保留起始号/空号 + 冲突顺移 + 从 1 重新编号正确');
 
+// 13) 定位：当前光标/可视行所属节点（含同位置重复定义、首个定义之前回退）
+const locA = '# 头部正文\n(toc:1:第一章)\n正文\n(toc:1.1:小节)\n正文\n(toc:2:第二章)\n';
+const locB = '(toc:1.1:重复小节)\n';
+const locRoots = core.buildTocTree([...core.scanToc(locA, 'docs/a.md'), ...core.scanToc(locB, 'docs/b.md')]);
+const locBefore = core.locateTocNode(locRoots, 'docs/a.md', 1);
+assert.equal(locBefore.path, '1');
+assert.equal(locBefore.line, 2);
+assert.equal(locBefore.occurrenceIndex, 0);
+assert.equal(core.locateTocNode(locRoots, 'docs/a.md', 3).path, '1');
+assert.equal(core.locateTocNode(locRoots, 'docs/a.md', 4).path, '1.1');
+assert.equal(core.locateTocNode(locRoots, 'docs/a.md', 5).path, '1.1');
+assert.equal(core.locateTocNode(locRoots, 'docs/a.md', 5).line, 4);
+assert.equal(core.locateTocNode(locRoots, 'docs/a.md', 6).path, '2');
+assert.equal(core.locateTocNode(locRoots, 'docs/a.md', 100).path, '2');
+const locDup = core.locateTocNode(locRoots, 'docs/b.md', 1);
+assert.equal(locDup.path, '1.1');
+assert.equal(locDup.occurrenceIndex, 1);
+assert.equal(locDup.file, 'docs/b.md');
+assert.equal(locDup.line, 1);
+assert.equal(core.locateTocNode(locRoots, 'docs/none.md', 10), null);
+console.log('✓ TOC 定位当前行所属节点（含同位置重复项与首定义前回退）正确');
+
 console.log('全部冒烟测试通过');

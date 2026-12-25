@@ -1,7 +1,7 @@
 {
   "name": "my-vscode",
   "displayName": "My VS Code",
-  "description": "个人扩展合集：① Markdown 与 Python 注释里输入 [[ 自动弹出混排补全，同一列表提示文件夹、文件、函数、类、变量、for/while 循环和行号，支持 [[路径: 查看文件内成员与行号，并保留 ./ 相对路径补全；② 把 .git 外迁的分离 git 仓库绑定到源代码管理面板；③ 同名文件系列（同名 MD / 其他文件 / 序号文件 / 数据文件 / 配置规则）生成工具；④ 定义 (toc:1.2:节点名) 生成大纲跳转树，代码注释里 Ctrl+Click [节点名](toc:1.2) 跳转链接可直接跳到定义所在文件对应行，点击树节点也能跳转；支持多选、Tab/Shift+Tab 缩进/取消缩进、右键下移并空出序号、拖拽排序（保留各层起始号与空号，冲突时优先用空位否则顺移后续同级并保持间距）；右键「重新编号（从 1 开始）」可整树逐层连续重编号；自动改写定义序号与跳转目标；输入 (toc: / [toc: / [任意文字](toc: 自动补全并可按序号过滤，定义位置重复时编辑器警告；⑤ Markdown 预览视图在上、编辑视图在下（打开时自动排列，也可右键/命令触发）。",
+  "description": "个人扩展合集：① Markdown 与 Python 注释里输入 [[ 自动弹出混排补全，同一列表提示文件夹、文件、函数、类、变量、for/while 循环和行号，支持 [[路径: 查看文件内成员与行号，并保留 ./ 相对路径补全；② 把 .git 外迁的分离 git 仓库绑定到源代码管理面板；③ 同名文件系列（同名 MD / 其他文件 / 序号文件 / 数据文件 / 配置规则）生成工具；④ 定义 (toc:1.2:节点名) 生成大纲跳转树，代码注释里 Ctrl+Click [节点名](toc:1.2) 跳转链接可直接跳到定义所在文件对应行，点击树节点也能跳转；支持多选、Tab/Shift+Tab 缩进/取消缩进、右键下移并空出序号、拖拽排序（保留各层起始号与空号，冲突时优先用空位否则顺移后续同级并保持间距）；右键「重新编号（从 1 开始）」可整树逐层连续重编号；工具栏「定位」按当前光标或激活文件可视位置选中对应树节点；自动改写定义序号与跳转目标；输入 (toc: / [toc: / [任意文字](toc: 自动补全并可按序号过滤，定义位置重复时编辑器警告；⑤ Markdown 预览视图在上、编辑视图在下（打开时自动排列，也可右键/命令触发）。",
   "version": "1.0.0",
   "publisher": "autoclaw-local",
   "license": "MIT",
@@ -263,6 +263,16 @@
       {
         "command": "myVscode.tocRenumber",
         "title": "重新编号（从 1 开始）"
+      },
+      {
+        "command": "myVscode.tocLocateCursor",
+        "title": "定位当前光标所在 TOC 节点",
+        "icon": "$(target)"
+      },
+      {
+        "command": "myVscode.tocLocateVisible",
+        "title": "定位当前文件可视位置对应的 TOC 节点",
+        "icon": "$(target)"
       }
     ],
     "keybindings": [
@@ -463,9 +473,27 @@
         {
           "command": "myVscode.tocRenumber",
           "when": "false"
+        },
+        {
+          "command": "myVscode.tocLocateCursor",
+          "when": "false"
+        },
+        {
+          "command": "myVscode.tocLocateVisible",
+          "when": "false"
         }
       ],
       "view/title": [
+        {
+          "command": "myVscode.tocLocateCursor",
+          "group": "navigation@1",
+          "when": "view == myVscode.tocView && editorTextFocus"
+        },
+        {
+          "command": "myVscode.tocLocateVisible",
+          "group": "navigation@1",
+          "when": "view == myVscode.tocView && !editorTextFocus"
+        },
         {
           "command": "myVscode.graphPickRepo",
           "group": "navigation@1",
