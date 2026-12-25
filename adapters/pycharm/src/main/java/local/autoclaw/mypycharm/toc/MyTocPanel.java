@@ -94,11 +94,11 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
     private static final Logger LOG = Logger.getInstance(MyTocPanel.class);
 
     /** 扫描时排除的目录（与 VS Code 适配层保持一致）。 */
-    private static final Set<String> EXCLUDED_DIRS = new HashSet<>(Arrays.asList(
+    static final Set<String> EXCLUDED_DIRS = new HashSet<>(Arrays.asList(
             "node_modules", ".git", "__pycache__", ".venv", "venv", "dist", "out", "tmp",
             ".vs", "build", ".gradle", ".idea", ".kotlin", ".intellijPlatform", "target",
             "coverage", ".next", ".nuxt"));
-    private static final long MAX_FILE_BYTES = 2L * 1024 * 1024;
+    static final long MAX_FILE_BYTES = 2L * 1024 * 1024;
     private static final String TOC_DRAG_PREFIX = "my-pycharm-toc:";
 
     private final Project project;
@@ -299,7 +299,7 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
                         return;
                     }
                     String text = readText(fe.file());
-                    if (text == null || !text.contains("toc[")) {
+                    if (text == null || (!text.contains("toc[") && !text.contains("toc:"))) {
                         continue;
                     }
                     TocMarker[] found = TocKt.scanToc(text, fe.rel());

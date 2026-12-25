@@ -26,6 +26,8 @@ dependencies {
         local("D:/programs/PyCharm2026.3")
         // 2026.3 起 VCS 核心 API（AbstractVcs / ChangeProvider 等）拆进了捆绑插件 com.intellij.platform.vcs
         bundledPlugin("com.intellij.platform.vcs")
+        // Markdown 捆绑插件：注册 psi.referenceContributor / gotoDeclarationHandler / inspectionSuppressor
+        bundledPlugin("org.intellij.plugins.markdown")
     }
     // 2.20.1 对 2026.3 新布局的缺口：local() 的平台 classpath 剔除了 lib 下四个 intellij.platform.vcs.*.jar，
     // 而 bundledPlugin 描述符只涵盖插件自己的 lib/modules，不含这四个（VcsException/Change/ContentRevision 所在）。

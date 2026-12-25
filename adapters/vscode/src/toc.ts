@@ -70,9 +70,10 @@ export class TocProvider
     return this.applying;
   }
 
-  /** 编辑中的文档是否可能影响 TOC 树：当前文本含 toc[ 或上次扫描命中过该文件。 */
+  /** 编辑中的文档是否可能影响 TOC 树：当前文本含 toc[ / toc: 或上次扫描命中过该文件。 */
   isRelevantDocument(doc: vscode.TextDocument): boolean {
-    return this.hitUris.has(doc.uri.toString()) || doc.getText().includes('toc[');
+    const text = doc.getText();
+    return this.hitUris.has(doc.uri.toString()) || text.includes('toc[') || text.includes('toc:');
   }
 
   /** 清空缓存并通知视图重新扫描。 */
@@ -163,7 +164,7 @@ export class TocProvider
         }
         text = Buffer.from(bytes).toString('utf8');
       }
-      if (text.length > MAX_FILE_BYTES || !text.includes('toc[')) {
+      if (text.length > MAX_FILE_BYTES || (!text.includes('toc[') && !text.includes('toc:'))) {
         continue;
       }
       const rel = relPathOf(uri, folders);
