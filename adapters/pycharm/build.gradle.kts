@@ -28,6 +28,8 @@ dependencies {
         bundledPlugin("com.intellij.platform.vcs")
         // Markdown 捆绑插件：注册 psi.referenceContributor / gotoDeclarationHandler / inspectionSuppressor
         bundledPlugin("org.intellij.plugins.markdown")
+        // Python PSI：给 Python docstring/字符串里的 toc 链接注册子范围引用（Ctrl 悬停只高亮链接）
+        bundledPlugin("PythonCore")
     }
     // 2.20.1 对 2026.3 新布局的缺口：local() 的平台 classpath 剔除了 lib 下四个 intellij.platform.vcs.*.jar，
     // 而 bundledPlugin 描述符只涵盖插件自己的 lib/modules，不含这四个（VcsException/Change/ContentRevision 所在）。
