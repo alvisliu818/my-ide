@@ -57,6 +57,15 @@ export interface CodeSymbol {
   preview: string;
 }
 
+export interface WikiLink {
+  rawTarget: string;
+  pathPart: string;
+  memberPart: string;
+  hasMember: boolean;
+  start: number;
+  end: number;
+}
+
 export interface GraphCommit {
   graph: string;
   id: string;
@@ -82,6 +91,7 @@ export function matchRelPath(before: string): RelPathMatch | null;
 export function relDirPart(q: string): string | null;
 export function trailingWordLen(rest: string): number;
 export function parseWikiTarget(query: string): WikiTarget;
+export function scanWikiLinks(text: string): WikiLink[];
 export function scanPythonSymbols(text: string): CodeSymbol[];
 
 export function parseGraphLog(stdout: string): GraphCommit[];

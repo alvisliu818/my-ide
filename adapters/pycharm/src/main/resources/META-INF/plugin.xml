@@ -77,6 +77,14 @@
                    order="first"/>
         <gotoDeclarationHandler implementation="local.autoclaw.mypycharm.toc.MyTocLinkGotoDeclarationHandler"
                                 order="first"/>
+        <!-- [[路径]] 链接：Markdown / 代码注释 / Python 字符串可 Ctrl+Click 跳到文件或成员行；支持部分路径 -->
+        <psi.referenceContributor implementation="local.autoclaw.mypycharm.completion.MyWikiLinkReferenceContributor"
+                                  order="first"/>
+        <annotator language=""
+                   implementationClass="local.autoclaw.mypycharm.completion.MyWikiLinkAnnotator"
+                   order="first"/>
+        <gotoDeclarationHandler implementation="local.autoclaw.mypycharm.completion.MyWikiLinkGotoDeclarationHandler"
+                                order="first"/>
         <lang.inspectionSuppressor language="Markdown"
                                    implementationClass="local.autoclaw.mypycharm.toc.MyTocLinkInspectionSuppressor"/>
         <localInspection language=""

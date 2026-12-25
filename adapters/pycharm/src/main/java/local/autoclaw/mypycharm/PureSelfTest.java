@@ -16,6 +16,7 @@ import local.autoclaw.core.TocMarker;
 import local.autoclaw.core.TocNode;
 import local.autoclaw.core.TocPathChange;
 import local.autoclaw.core.TocTextEdit;
+import local.autoclaw.core.WikiLink;
 import local.autoclaw.core.WikiMatch;
 import local.autoclaw.core.WikiTarget;
 import local.autoclaw.core.WrapperMatch;
@@ -123,6 +124,13 @@ public final class PureSelfTest {
         eq(String.valueOf(wt.getHasMember()), "true", "wiki 成员模式");
         WikiTarget relTarget = CompletionKt.parseWikiTarget("../a/b/");
         eq(String.valueOf(relTarget.getDirPart()), "../a/b/", "wiki 相对目录前缀");
+        WikiLink[] wikiLinks = CompletionKt.scanWikiLinks(
+                "见 [[ai-service/atguigu/infrastructure/db.py]]、[[pkg/app.py:handle]] 以及 [[a [b]]]");
+        eq(String.valueOf(wikiLinks.length), "2", "wiki 链接扫描数量");
+        eq(wikiLinks[0].getPathPart(), "ai-service/atguigu/infrastructure/db.py", "wiki 链接路径");
+        eq(String.valueOf(wikiLinks[0].getHasMember()), "false", "wiki 链接无成员");
+        eq(wikiLinks[1].getPathPart(), "pkg/app.py", "wiki 成员链接路径");
+        eq(wikiLinks[1].getMemberPart(), "handle", "wiki 成员链接成员");
         CodeSymbol[] syms = CompletionKt.scanPythonSymbols(
                 "class Foo:\n    def bar(self):\n        for i in range(3):\n            x = i\nwhile x:\n    x -= 1\n");
         Map<String, String> symKinds = new HashMap<>();

@@ -69,6 +69,46 @@ fun parseWikiTarget(query: String): WikiTarget {
     return WikiTarget(pathPart, memberPart, colon >= 0, dirPart)
 }
 
+/** 已闭合的 wiki 链接 `[[目标]]`；start/end 为在所在文本中的范围（含方括号）。 */
+@JsExport
+data class WikiLink(
+    val rawTarget: String,
+    val pathPart: String,
+    val memberPart: String,
+    val hasMember: Boolean,
+    val start: Int,
+    val end: Int,
+)
+
+/** 扫描文本里的 `[[路径]]` / `[[路径:成员]]` 链接（不跨行，不嵌套方括号）。 */
+@JsExport
+fun scanWikiLinks(text: String): Array<WikiLink> {
+    val out = ArrayList<WikiLink>()
+    var i = 0
+    while (i < text.length - 3) {
+        val start = text.indexOf("[[", i)
+        if (start < 0) {
+            break
+        }
+        val close = text.indexOf("]]", start + 2)
+        if (close < 0) {
+            break
+        }
+        val raw = text.substring(start + 2, close)
+        if (raw.contains('[') || raw.contains(']') || raw.contains('\n') || raw.contains('\r')) {
+            i = start + 2
+            continue
+        }
+        val trimmed = raw.trim()
+        if (trimmed.isNotEmpty()) {
+            val target = parseWikiTarget(trimmed)
+            out.add(WikiLink(trimmed, target.pathPart, target.memberPart, target.hasMember, start, close + 2))
+        }
+        i = close + 2
+    }
+    return out.toTypedArray()
+}
+
 /** 轻量 Python 符号（供 VS Code 补全与测试共用；PyCharm 侧用 PSI 精确解析）。 */
 @JsExport
 data class CodeSymbol(val name: String, val kind: String, val line: Int, val preview: String)

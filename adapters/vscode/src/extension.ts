@@ -16,6 +16,7 @@ import { registerPathCompletions } from './completion';
 import { GraphProvider, openCommit as graphOpenCommit } from './graph';
 import { TocCompletionProvider, TocDiagnostics, TocDocumentLinkProvider, TocProvider } from './toc';
 import { installMarkdownPreviewTop, layoutMarkdownPreviewTop } from './markdown';
+import { registerWikiLinks } from './wikilink';
 
 type RepoBag = { repo?: BindingRepo; entries: { entry: StatusEntry; group: string }[] };
 
@@ -25,6 +26,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
   ctx.subscriptions.push(log);
   registerPathCompletions(ctx);
+  registerWikiLinks(ctx);
   ctx.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider(SCHEME, new ShowProvider()));
 
   const refreshAll = () => {
