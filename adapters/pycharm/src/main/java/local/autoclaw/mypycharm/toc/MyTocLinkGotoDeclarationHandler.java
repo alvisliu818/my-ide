@@ -42,7 +42,12 @@ public final class MyTocLinkGotoDeclarationHandler implements GotoDeclarationHan
         if (psiFile == null) {
             return null;
         }
-        // 代码注释里的跳转链接按当前行文本匹配；Markdown 额外利用 PSI 链接节点兜底
+        // 代码注释 / Python docstring 里的链接改由子范围 PsiReference 处理：
+        // 若这里也返回目标，PyCharm 的 Ctrl 悬停会按整个 PSI 元素（整段 docstring）计算高亮范围。
+        if (!psiFile.getLanguage().isKindOf(MarkdownLanguage.INSTANCE)) {
+            return null;
+        }
+        // Markdown 仍按当前行文本匹配，PSI 链接节点兜底
         String tocPath = findPathAtOffset(doc, offset);
         if (tocPath == null && sourceElement != null
                 && psiFile.getLanguage().isKindOf(MarkdownLanguage.INSTANCE)) {
