@@ -58,24 +58,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   );
   const tocCompletion = new TocCompletionProvider(toc);
   ctx.subscriptions.push(
-    vscode.languages.registerCompletionItemProvider(
-      { scheme: 'file' },
-      tocCompletion,
-      '[',
-      '(',
-      ':',
-      '.',
-      '0',
-      '1',
-      '2',
-      '3',
-      '4',
-      '5',
-      '6',
-      '7',
-      '8',
-      '9',
-    ),
+    vscode.languages.registerCompletionItemProvider({ scheme: 'file' }, tocCompletion, ':'),
   );
   const tocDiagnostics = new TocDiagnostics(toc);
   ctx.subscriptions.push(tocDiagnostics);

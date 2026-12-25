@@ -47,7 +47,7 @@ public final class MyTocCompletionContributor extends CompletionContributor {
         try {
             Document doc = init.getEditor().getDocument();
             int offset = init.getStartOffset();
-            MyTocCompletionSupport.Ctx ctx = MyTocCompletionSupport.detect(doc, offset);
+            TocCompletionDetector.Ctx ctx = MyTocCompletionSupport.detect(doc, offset);
             if (ctx == null || !MyTocCompletionSupport.isAllowedContext(init.getFile(), offset)) {
                 return;
             }
@@ -67,7 +67,7 @@ public final class MyTocCompletionContributor extends CompletionContributor {
                 PsiFile file = parameters.getOriginalFile();
                 Document doc = parameters.getEditor().getDocument();
                 int offset = parameters.getOffset();
-                MyTocCompletionSupport.Ctx ctx = MyTocCompletionSupport.detect(doc, offset);
+                TocCompletionDetector.Ctx ctx = MyTocCompletionSupport.detect(doc, offset);
                 if (ctx == null || !MyTocCompletionSupport.isAllowedContext(file, offset)) {
                     return;
                 }
@@ -98,7 +98,7 @@ public final class MyTocCompletionContributor extends CompletionContributor {
                     LookupElementBuilder builder = LookupElementBuilder.create(insertText)
                             .withTypeText(typeText, true)
                             .withInsertHandler(cleanupAfterInsert(ctx));
-                    if (ctx.mode() == MyTocCompletionSupport.Mode.LINK_TARGET) {
+                    if (ctx.mode() == TocCompletionDetector.Mode.LINK_TARGET) {
                         builder = builder.withTailText(" " + entry.title(), true);
                     }
                     LookupElement el = PrioritizedLookupElement.withPriority(builder, 1000.0);
@@ -112,7 +112,7 @@ public final class MyTocCompletionContributor extends CompletionContributor {
         }
     }
 
-    private static InsertHandler<LookupElement> cleanupAfterInsert(MyTocCompletionSupport.Ctx ctx) {
+    private static InsertHandler<LookupElement> cleanupAfterInsert(TocCompletionDetector.Ctx ctx) {
         return (InsertionContext ic, LookupElement le) -> {
             try {
                 Document doc = ic.getDocument();
@@ -134,9 +134,9 @@ public final class MyTocCompletionContributor extends CompletionContributor {
                 int at = Math.min(tail, doc.getTextLength());
                 if (at < doc.getTextLength()) {
                     char next = doc.getCharsSequence().charAt(at);
-                    if (ctx.mode() == MyTocCompletionSupport.Mode.DEF_FULL && next == ')') {
+                    if (ctx.mode() == TocCompletionDetector.Mode.DEF_FULL && next == ')') {
                         doc.deleteString(at, at + 1);
-                    } else if (ctx.mode() == MyTocCompletionSupport.Mode.JUMP_FULL
+                    } else if (ctx.mode() == TocCompletionDetector.Mode.JUMP_FULL
                             && (next == ']' || next == ')')) {
                         doc.deleteString(at, at + 1);
                     }
