@@ -2,7 +2,7 @@ package local.autoclaw.core
 
 import kotlin.js.JsExport
 
-/** 单条 toc 标记：`toc[1.2][节点名]`。 */
+/** 单条 toc 定义：`(toc:1.2:节点名)`。 */
 @JsExport
 data class TocMarker(
     /** 规范化后的位置路径，如 `1.2`（数字段从 1 开始） */
@@ -41,26 +41,19 @@ data class TocNode(
     val children: Array<TocNode>,
 )
 
-/** 行内 toc 标记：`toc[1.2][节点名]`（节点名不含方括号与换行）。 */
-private val TOC_MARKER = Regex("""toc\[(\d+(?:\.\d+)*)\]\[([^\[\]\r\n]+)\]""")
-
-/** Markdown 定义标记：`(toc:1.2:节点名)`（节点名不含圆括号与换行）。 */
+/** 定义标记：`(toc:1.2:节点名)`（节点名不含圆括号与换行）。 */
 private val TOC_DEFINITION_MARKER = Regex("""\(toc:(\d+(?:\.\d+)*):([^()\r\n]+)\)""")
 
-/** Markdown 跳转链接：`[节点名](toc:1.2)`（只用于改写链接目标，不再作为节点定义）。 */
+/** 跳转链接：`[节点名](toc:1.2)`（只用于跳转与改写链接目标，不产生节点）。 */
 private val TOC_LINK_MARKER = Regex("""\[([^\[\]\r\n]+)\]\(\s*toc:(\d+(?:\.\d+)*)\s*\)""")
 
 private val MARKDOWN_EXTENSIONS = setOf("md", "markdown", "mdx")
 
 /**
- * 这些文件类型是文档/标记语言，里面的代码块（如 HTML 里嵌入的 Python 源码片段）
- * 可能原样包含 `toc[...]` 文本，但并不是注释。对它们只认 `<!-- ... -->` 注释里的标记，
- * 避免与真正的源码注释重复而误报「位置重复」。
+ * HTML/XML 这类标记语言文档里可能包含原样展示的源码片段，对它们只认 `<!-- ... -->` 注释里的定义，
+ * 避免把 `<pre>` 里的示例文本误当成真正的定义。
  */
-private val HTML_COMMENT_ONLY_EXTENSIONS = setOf(
-    "html", "htm", "xhtml", "xml", "svg",
-    "md", "markdown", "mdx", "rst", "txt",
-)
+private val HTML_COMMENT_ONLY_EXTENSIONS = setOf("html", "htm", "xhtml", "xml", "svg")
 
 private fun fileExtension(file: String?): String? {
     if (file == null) {
@@ -82,7 +75,7 @@ private fun isMarkdownFile(file: String?): Boolean =
 
 /**
  * 把 HTML 注释 `<!-- ... -->` 之外的所有非换行字符替换成空格（保持文本长度与行号不变），
- * 得到只供 toc 标记匹配使用的等长文本；后续算出的行号/列号与原文本完全一致。
+ * 得到只供 toc 定义匹配使用的等长文本；后续算出的行号/列号与原文本完全一致。
  */
 private fun maskHtmlComments(text: String): String {
     val masked = StringBuilder(text.length)
@@ -159,25 +152,6 @@ private fun isEscapedAt(text: String, index: Int): Boolean {
         i--
     }
     return backslashes % 2 == 1
-}
-
-private fun findLegacyTocMatches(line: String): List<TocRawMatch> {
-    if (!line.contains("toc[")) {
-        return emptyList()
-    }
-    val out = ArrayList<TocRawMatch>()
-    for (m in TOC_MARKER.findAll(line)) {
-        val segs = parseTocPath(m.groupValues[1]) ?: continue
-        val title = m.groupValues[2].trim()
-        if (title.isEmpty()) {
-            continue
-        }
-        val rawPath = m.groupValues[1]
-        val pathStart = m.range.first + 4
-        out.add(TocRawMatch(m.range.first, rawPath, pathStart, pathStart + rawPath.length,
-            segs.joinToString("."), title))
-    }
-    return out
 }
 
 private fun findDefinitionTocMatches(line: String): List<TocRawMatch> {
@@ -405,39 +379,15 @@ private fun maskMarkdownLinkSearchText(text: String): String {
 private fun trimTrailingCr(line: String): String =
     if (line.endsWith("\r")) line.substring(0, line.length - 1) else line
 
-private fun scanLegacyTocLines(searchable: String, file: String): Array<TocMarker> {
+private fun scanDefinitionTocLines(searchable: String, file: String): Array<TocMarker> {
     val out = mutableListOf<TocMarker>()
     val lines = searchable.split("\n")
     for ((index, raw) in lines.withIndex()) {
         val line = trimTrailingCr(raw)
-        for (m in findLegacyTocMatches(line)) {
-            out.add(TocMarker(m.path, m.title, file, index + 1))
+        if (!line.contains("(toc:")) {
+            continue
         }
-    }
-    return out.toTypedArray()
-}
-
-private fun scanMarkdownToc(text: String, file: String): Array<TocMarker> {
-    val legacyMasked = maskHtmlComments(text)
-    val linkMasked = maskMarkdownLinkSearchText(text)
-    val legacyLines = legacyMasked.split("\n")
-    val linkLines = linkMasked.split("\n")
-    val count = minOf(legacyLines.size, linkLines.size)
-    val out = mutableListOf<TocMarker>()
-    for (index in 0 until count) {
-        val legacyLine = trimTrailingCr(legacyLines[index])
-        val linkLine = trimTrailingCr(linkLines[index])
-        val matches = ArrayList<TocRawMatch>()
-        if (legacyLine.contains("toc[")) {
-            matches.addAll(findLegacyTocMatches(legacyLine))
-        }
-        if (linkLine.contains("(toc:")) {
-            matches.addAll(findDefinitionTocMatches(linkLine))
-        }
-        if (matches.size > 1) {
-            matches.sortBy { it.start }
-        }
-        for (m in matches) {
+        for (m in findDefinitionTocMatches(line)) {
             out.add(TocMarker(m.path, m.title, file, index + 1))
         }
     }
@@ -445,21 +395,16 @@ private fun scanMarkdownToc(text: String, file: String): Array<TocMarker> {
 }
 
 /**
- * 扫描整段文本里的全部 toc 定义标记（按行扫描，行号 1-based）。
- * 支持三种写法：
- * - 旧语法 `toc[1.2][节点名]`（文档/标记语言里只认 `<!-- -->` 注释内的）；
- * - Markdown 定义 `(toc:1.2:节点名)`（忽略围栏代码块、行内代码与 HTML 注释）；
- * - Markdown 链接 `[节点名](toc:1.2)` 只作为跳转引用，不产生节点。
- * 只做文本模式匹配，不校验语言注释符；同一行多条标记都会返回。
+ * 扫描整段文本里的全部 toc 定义 `(toc:1.2:节点名)`（按行扫描，行号 1-based）。
+ * - Markdown：忽略围栏代码块、行内代码与 HTML 注释；
+ * - HTML/XML/SVG：只识别 `<!-- -->` 注释里的定义，忽略 `<pre>` 等位置的源码片段；
+ * - 其他文件按纯文本匹配，不校验语言注释符；同一行多条定义都会返回。
+ * 跳转链接 `[节点名](toc:1.2)` 只作跳转引用，不产生节点。
  */
 @JsExport
 fun scanToc(text: String, file: String): Array<TocMarker> {
-    if (isMarkdownFile(file)) {
-        return scanMarkdownToc(text, file)
-    }
-    // 文档/标记语言文件里只匹配 `<!-- -->` 注释内的标记，忽略 <pre> 等位置的源码片段
-    val searchable = markerSearchText(text, file)
-    return scanLegacyTocLines(searchable, file)
+    val searchable = if (isMarkdownFile(file)) maskMarkdownLinkSearchText(text) else markerSearchText(text, file)
+    return scanDefinitionTocLines(searchable, file)
 }
 
 private class TocNodeBuilder(
@@ -1024,37 +969,20 @@ fun editTocDropOn(roots: Array<TocNode>, selected: Array<String>, targetPath: St
 
 /**
  * 按「旧位置号 → 新位置号」映射扫描文本，返回所有需要替换的 toc 位置号数字段区间
- * （旧注释 `toc[位置号]`、Markdown 定义 `(toc:位置号:标题)` 与跳转链接 `](toc:位置号)`）。
+ * （定义 `(toc:位置号:标题)` 与 Markdown 跳转链接 `](toc:位置号)`）。
  * 一次性匹配原始文本（不做顺序字符串替换），因此交换序号等环形映射也不会互相覆盖。
  */
 @JsExport
 fun computeTocTextEdits(text: String, changes: Array<TocPathChange>): Array<TocTextEdit> =
     computeTocTextEditsInternal(text, changes, null)
 
-/** 按文件类型过滤后计算文本改写（文档/标记语言只改写 HTML 注释内的标记，行列号与原文本一致）。 */
+/** 按文件类型过滤后计算文本改写（Markdown 同时改写定义与跳转链接，HTML/XML 只改写注释内定义），行列号与原文本一致。 */
 @JsExport
 fun computeTocTextEditsForFile(
     text: String,
     file: String,
     changes: Array<TocPathChange>,
 ): Array<TocTextEdit> = computeTocTextEditsInternal(text, changes, file)
-
-private fun collectLegacyTocEdits(searchable: String, map: Map<String, String>, out: MutableList<TocTextEdit>) {
-    val lines = searchable.split("\n")
-    for ((index, rawLine) in lines.withIndex()) {
-        val line = trimTrailingCr(rawLine)
-        if (!line.contains("toc[")) {
-            continue
-        }
-        for (m in findLegacyTocMatches(line)) {
-            val newPath = map[m.path] ?: continue
-            if (m.rawPath == newPath) {
-                continue
-            }
-            out.add(TocTextEdit(index + 1, m.pathStart, m.pathEnd, newPath))
-        }
-    }
-}
 
 private fun collectDefinitionTocEdits(searchable: String, map: Map<String, String>, out: MutableList<TocTextEdit>) {
     val lines = searchable.split("\n")
@@ -1104,14 +1032,13 @@ private fun computeTocTextEditsInternal(
     }
     val out = ArrayList<TocTextEdit>()
     if (file != null && isMarkdownFile(file)) {
-        // 旧注释标记、新的括号定义、链接跳转目标都要改写；用等长遮罩文本匹配，行列号直接对应原文
-        collectLegacyTocEdits(maskHtmlComments(text), map, out)
+        // Markdown 里定义与跳转链接目标都要改写；用等长遮罩文本匹配，行列号直接对应原文
         val visibleMasked = maskMarkdownLinkSearchText(text)
         collectDefinitionTocEdits(visibleMasked, map, out)
         collectLinkTocEdits(visibleMasked, map, out)
         out.sortWith(compareBy<TocTextEdit> { it.line }.thenBy { it.startColumn })
         return out.toTypedArray()
     }
-    collectLegacyTocEdits(markerSearchText(text, file), map, out)
+    collectDefinitionTocEdits(markerSearchText(text, file), map, out)
     return out.toTypedArray()
 }

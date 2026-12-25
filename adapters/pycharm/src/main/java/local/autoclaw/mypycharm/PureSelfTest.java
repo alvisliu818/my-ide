@@ -201,12 +201,13 @@ public final class PureSelfTest {
         System.out.println("OK 提交图解析正确");
 
         // 8) TOC 大纲标记解析 + 树组装（core 单一实现，两端共用）
-        String tocText = "\uFEFF# toc[1][总览]\r\n"
-                + "// toc[1.2][配置说明]\r\n"
-                + "<!-- toc[1.10][第十项] -->\n"
-                + "* toc[1.9][第九项]\n"
-                + "x = 1  # toc[2][常见问题] toc[2.1][启动失败] toc[2.1][重复的启动失败]\n"
-                + "# toc[0][非法序号] toc[1.a][非法位置] toc[3][] toc[4][   ] toc[3.2][缺父节点]\n"
+        String tocText = "\uFEFF# (toc:1:总览)\r\n"
+                + "// (toc:1.2:配置说明)\r\n"
+                + "<!-- (toc:1.10:第十项) -->\n"
+                + "* (toc:1.9:第九项)\n"
+                + "x = 1  # (toc:2:常见问题) (toc:2.1:启动失败) (toc:2.1:重复的启动失败)\n"
+                + "# (toc:0:非法序号) (toc:1.a:非法位置) (toc:3:) (toc:4:   ) (toc:3.2:缺父节点)\n"
+                + "# toc[9][旧语法不再识别]\n"
                 + "# 普通注释没有标记\n";
         TocMarker[] tocMarkers = TocKt.scanToc(tocText, "docs/demo.py");
         eq(tocMarkers.length, 8, "toc 标记数");
@@ -263,7 +264,7 @@ public final class PureSelfTest {
         eq(tocDedupRoots[0].getDuplicates(), 0, "toc 完全相同标记去重后不报重复");
         eq(tocDedupRoots[1].getChildren()[0].getDuplicates(), 1, "toc 不同标题的同位置仍报重复");
         // HTML 文档里的源码片段（<pre> 内）不是注释，不能算 toc 标记，也不能被改写
-        String tocHtml = "<html>\n<pre>\n  toc[1][入口]\n</pre>\n<!-- toc[2][说明] -->\n</html>\n";
+        String tocHtml = "<html>\n<pre>\n  (toc:1:入口) toc[9][旧语法]\n</pre>\n<!-- (toc:2:说明) -->\n</html>\n";
         TocMarker[] tocHtmlMarkers = TocKt.scanToc(tocHtml, "docs/demo.html");
         eq(tocHtmlMarkers.length, 1, "html 只扫描注释内的 toc 标记");
         eq(tocHtmlMarkers[0].getPath(), "2", "html 注释标记位置");
@@ -272,12 +273,16 @@ public final class PureSelfTest {
                 new TocPathChange[]{new TocPathChange("2", "3")});
         eq(tocHtmlEdits.length, 1, "html 只改写注释内标记");
         eq(applyTocEdits(tocHtml, tocHtmlEdits),
-                "<html>\n<pre>\n  toc[1][入口]\n</pre>\n<!-- toc[3][说明] -->\n</html>\n",
+                "<html>\n<pre>\n  (toc:1:入口) toc[9][旧语法]\n</pre>\n<!-- (toc:3:说明) -->\n</html>\n",
                 "html 注释外片段保持不变");
+        String oldSyntaxText = "# toc[1][A]\n";
+        eq(TocKt.scanToc(oldSyntaxText, "docs/old.py").length, 0, "旧 toc[...] 语法不再识别");
+        eq(TocKt.computeTocTextEditsForFile(oldSyntaxText, "docs/old.md",
+                new TocPathChange[]{new TocPathChange("1", "2")}).length, 0, "旧 toc[...] 语法不再改写");
         System.out.println("OK TOC 标记解析 + 大纲树组装（数字排序/占位/重复）正确");
 
         // 9) TOC 树编辑：缩进 / 取消缩进 / 拖拽排序自动改序号 + 文本改写（含环形编号交换/重复标记/单行多标记）
-        String editBase = "# toc[1][总览]\n# toc[1.1][配置]\n# toc[2][常见问题]\n# toc[2.1][启动失败]\n";
+        String editBase = "# (toc:1:总览)\n# (toc:1.1:配置)\n# (toc:2:常见问题)\n# (toc:2.1:启动失败)\n";
         TocNode[] editRoots = TocKt.buildTocTree(TocKt.scanToc(editBase, "doc.py"));
         TocEditPlan indentPlan = TocKt.editTocIndent(editRoots, arr("2"));
         check(indentPlan.getChanged(), "TOC 缩进应发生变化");
@@ -292,7 +297,7 @@ public final class PureSelfTest {
         TocTextEdit[] indentEdits = TocKt.computeTocTextEdits(editBase, indentPlan.getChanges());
         eq(indentEdits.length, 2, "TOC 缩进文本替换数");
         eq(applyTocEdits(editBase, indentEdits),
-                "# toc[1][总览]\n# toc[1.1][配置]\n# toc[1.2][常见问题]\n# toc[1.2.1][启动失败]\n",
+                "# (toc:1:总览)\n# (toc:1.1:配置)\n# (toc:1.2:常见问题)\n# (toc:1.2.1:启动失败)\n",
                 "TOC 缩进文本改写结果");
 
         TocEditPlan firstIndent = TocKt.editTocIndent(editRoots, arr("1"));
@@ -302,7 +307,7 @@ public final class PureSelfTest {
         check(!firstOutdent.getChanged(), "TOC 顶层节点不能取消缩进");
 
         // 环形编号交换（一次性匹配原文本，不能顺序替换互相覆盖）
-        String swapText = "# toc[1][A]\n# toc[2][B]\n# toc[3][C]\n";
+        String swapText = "# (toc:1:A)\n# (toc:2:B)\n# (toc:3:C)\n";
         TocNode[] swapRoots = TocKt.buildTocTree(TocKt.scanToc(swapText, "swap.py"));
         TocEditPlan swapPlan = TocKt.editTocMoveBefore(swapRoots, arr("3"), "1");
         check(swapPlan.getChanged(), "TOC 拖动 C 到 A 前应变化");
@@ -315,10 +320,10 @@ public final class PureSelfTest {
         eq(swapMap.get("3"), "1", "TOC 环形映射 3→1");
         TocTextEdit[] swapEdits = TocKt.computeTocTextEdits(swapText, swapPlan.getChanges());
         eq(swapEdits.length, 3, "TOC 环形文本替换数");
-        eq(applyTocEdits(swapText, swapEdits), "# toc[2][A]\n# toc[3][B]\n# toc[1][C]\n", "TOC 环形改序号结果");
+        eq(applyTocEdits(swapText, swapEdits), "# (toc:2:A)\n# (toc:3:B)\n# (toc:1:C)\n", "TOC 环形改序号结果");
 
         // 多选连续块缩进 / 取消缩进
-        String blockText = "# toc[1][A]\n# toc[2][B]\n# toc[3][C]\n# toc[4][D]\n";
+        String blockText = "# (toc:1:A)\n# (toc:2:B)\n# (toc:3:C)\n# (toc:4:D)\n";
         TocNode[] blockRoots = TocKt.buildTocTree(TocKt.scanToc(blockText, "block.py"));
         TocEditPlan blockIndent = TocKt.editTocIndent(blockRoots, arr("2", "3"));
         check(blockIndent.getChanged(), "TOC 多选缩进应变化");
@@ -333,13 +338,13 @@ public final class PureSelfTest {
         eq(blockOutdent.getRoots().length, 4, "TOC 多选取消缩进恢复顶层 4 个");
         String blockIndentedText = applyTocEdits(blockText,
                 TocKt.computeTocTextEdits(blockText, blockIndent.getChanges()));
-        eq(blockIndentedText, "# toc[1][A]\n# toc[1.1][B]\n# toc[1.2][C]\n# toc[2][D]\n", "TOC 多选缩进文本改写结果");
+        eq(blockIndentedText, "# (toc:1:A)\n# (toc:1.1:B)\n# (toc:1.2:C)\n# (toc:2:D)\n", "TOC 多选缩进文本改写结果");
         eq(applyTocEdits(blockIndentedText,
                         TocKt.computeTocTextEdits(blockIndentedText, blockOutdent.getChanges())), blockText,
                 "TOC 缩进再取消缩进后文本恢复原序号");
 
         // 占位父节点：子节点取消缩进后空占位被清理
-        String phText = "# toc[1][A]\n# toc[3.1][C]\n";
+        String phText = "# (toc:1:A)\n# (toc:3.1:C)\n";
         TocNode[] phRoots = TocKt.buildTocTree(TocKt.scanToc(phText, "ph.py"));
         TocEditPlan phOutdent = TocKt.editTocOutdent(phRoots, arr("3.1"));
         check(phOutdent.getChanged(), "TOC 占位下子节点取消缩进应变化");
@@ -348,10 +353,10 @@ public final class PureSelfTest {
         eq(phOutdent.getRoots()[1].getTitle(), "C", "TOC 占位清理后第 2 个 C");
         eq(phOutdent.getRoots()[1].getPath(), "2", "TOC 占位清理后 C 变 2");
         eq(applyTocEdits(phText, TocKt.computeTocTextEdits(phText, phOutdent.getChanges())),
-                "# toc[1][A]\n# toc[2][C]\n", "TOC 占位清理文本改写");
+                "# (toc:1:A)\n# (toc:2:C)\n", "TOC 占位清理文本改写");
 
         // 拖到节点上：同父级越过目标重排；跨父级挂到目标末尾；禁止拖到自身/子节点下
-        String dropText = "# toc[1][A]\n# toc[1.1][A1]\n# toc[2][B]\n";
+        String dropText = "# (toc:1:A)\n# (toc:1.1:A1)\n# (toc:2:B)\n";
         TocNode[] dropRoots = TocKt.buildTocTree(TocKt.scanToc(dropText, "drop.py"));
         TocEditPlan dropCross = TocKt.editTocDropOn(dropRoots, arr("2"), "1.1");
         check(dropCross.getChanged(), "TOC 拖到其他父级节点应变化");
@@ -368,7 +373,7 @@ public final class PureSelfTest {
         check(!dropOnSelf.getChanged(), "TOC 不能拖到自身");
 
         // 同位置重复标记都要同步改写；单行多标记与非法标记互不影响
-        String dupText = "# toc[1][A]\n# toc[2][B]\n# toc[2][B2]\n";
+        String dupText = "# (toc:1:A)\n# (toc:2:B)\n# (toc:2:B2)\n";
         TocNode[] dupRoots = TocKt.buildTocTree(TocKt.scanToc(dupText, "dup.py"));
         TocEditPlan dupPlan = TocKt.editTocIndent(dupRoots, arr("2"));
         eq(dupPlan.getRoots()[0].getChildren()[0].getOccurrences().length, 2,
@@ -377,11 +382,11 @@ public final class PureSelfTest {
                 "TOC 结构调整后 duplicate 节点名保留");
         eq(TocKt.computeTocTextEdits(dupText, dupPlan.getChanges()).length, 2, "TOC 重复标记两处都改写");
         eq(applyTocEdits(dupText, TocKt.computeTocTextEdits(dupText, dupPlan.getChanges())),
-                "# toc[1][A]\n# toc[1.1][B]\n# toc[1.1][B2]\n", "TOC 重复标记改写结果");
+                "# (toc:1:A)\n# (toc:1.1:B)\n# (toc:1.1:B2)\n", "TOC 重复标记改写结果");
 
         // 下移并空出序号：节点及后续同级的后代同步改序号，已有空号也保留
-        String shiftText = "# toc[1][A]\n# toc[2][B]\n# toc[2.1][B1]\n# toc[2.2][B2]\n"
-                + "# toc[3][C]\n# toc[3.1][C1]\n";
+        String shiftText = "# (toc:1:A)\n# (toc:2:B)\n# (toc:2.1:B1)\n# (toc:2.2:B2)\n"
+                + "# (toc:3:C)\n# (toc:3.1:C1)\n";
         TocNode[] shiftRoots = TocKt.buildTocTree(TocKt.scanToc(shiftText, "shift.py"));
         TocEditPlan shiftPlan = TocKt.editTocShiftDown(shiftRoots, "2", 2);
         check(shiftPlan.getChanged(), "TOC 下移并空出序号应变化");
@@ -398,8 +403,8 @@ public final class PureSelfTest {
         eq(TocKt.computeTocTextEdits(shiftText, shiftPlan.getChanges()).length, 5,
                 "TOC 下移改写 5 处标记");
         eq(applyTocEdits(shiftText, TocKt.computeTocTextEdits(shiftText, shiftPlan.getChanges())),
-                "# toc[1][A]\n# toc[4][B]\n# toc[4.1][B1]\n# toc[4.2][B2]\n"
-                        + "# toc[5][C]\n# toc[5.1][C1]\n",
+                "# (toc:1:A)\n# (toc:4:B)\n# (toc:4.1:B1)\n# (toc:4.2:B2)\n"
+                        + "# (toc:5:C)\n# (toc:5.1:C1)\n",
                 "TOC 下移并空出序号文本改写结果");
         // 已经空出过序号的树再次下移，保留已有空号（4→6、5→7）
         TocEditPlan shiftAgain = TocKt.editTocShiftDown(shiftPlan.getRoots(), "4", 2);
@@ -416,25 +421,26 @@ public final class PureSelfTest {
         TocEditPlan zeroShift = TocKt.editTocShiftDown(shiftRoots, "2", 0);
         check(!zeroShift.getChanged(), "TOC 下移 0 个序号不生效");
         check(zeroShift.getMessage() != null && !zeroShift.getMessage().isEmpty(), "TOC 下移非法参数带提示");
-        String shiftDupText = "# toc[1][A]\n# toc[2][B]\n# toc[2][B2]\n";
+        String shiftDupText = "# (toc:1:A)\n# (toc:2:B)\n# (toc:2:B2)\n";
         TocNode[] shiftDupRoots = TocKt.buildTocTree(TocKt.scanToc(shiftDupText, "shiftdup.py"));
         TocEditPlan shiftDupPlan = TocKt.editTocShiftDown(shiftDupRoots, "2", 2);
         eq(shiftDupPlan.getRoots()[1].getOccurrences().length, 2, "TOC 下移后重复位置的全部标记仍保留");
         eq(TocKt.computeTocTextEdits(shiftDupText, shiftDupPlan.getChanges()).length, 2,
                 "TOC 下移时重复位置两处标记都改写");
         eq(applyTocEdits(shiftDupText, TocKt.computeTocTextEdits(shiftDupText, shiftDupPlan.getChanges())),
-                "# toc[1][A]\n# toc[4][B]\n# toc[4][B2]\n", "TOC 下移重复标记改写结果");
-        String inlineText = "x = 1  # toc[1][A] toc[2][B]\n# toc[0][bad] toc[3][C]\n";
+                "# (toc:1:A)\n# (toc:4:B)\n# (toc:4:B2)\n", "TOC 下移重复标记改写结果");
+        String inlineText = "x = 1  # (toc:1:A) (toc:2:B)\n# (toc:0:bad) (toc:3:C)\n";
         TocNode[] inlineRoots = TocKt.buildTocTree(TocKt.scanToc(inlineText, "inline.py"));
         TocEditPlan inlinePlan = TocKt.editTocMoveBefore(inlineRoots, arr("3"), "1");
         eq(applyTocEdits(inlineText, TocKt.computeTocTextEdits(inlineText, inlinePlan.getChanges())),
-                "x = 1  # toc[2][A] toc[3][B]\n# toc[0][bad] toc[1][C]\n", "TOC 单行多标记同步改写");
+                "x = 1  # (toc:2:A) (toc:3:B)\n# (toc:0:bad) (toc:1:C)\n", "TOC 单行多标记同步改写");
         System.out.println("OK TOC 缩进/取消缩进/拖拽排序 + 自动改序号（环形/重复/占位/单行多标记）正确");
 
         // 10) Markdown 定义 (toc:2.3:节点名) + 跳转链接 [节点名](toc:2.3)：只有定义建树，链接只用于跳转与随序号改写
         String tocMd = "(toc:1:总览)\n"
                 + "(toc:2.3:后置 校验 v2)\n"
-                + "<!-- toc[2][第二章] -->\n"
+                + "(toc:2:第二章)\n"
+                + "<!-- toc[2.3][旧语法不再识别] -->\n"
                 + "行内示例 `(toc:2.3:行内代码里的定义)` 与 `[代码里的](toc:2.3)` 不算\n"
                 + "```md\n"
                 + "(toc:2.3:围栏里的定义)\n"
@@ -447,24 +453,25 @@ public final class PureSelfTest {
                 + "[总览](toc:1)\n"
                 + "(toc:3:   ) (toc:0:非法序号)\n";
         TocMarker[] mdMarkers = TocKt.scanToc(tocMd, "docs/demo.md");
-        eq(mdMarkers.length, 4, "markdown 括号定义标记数（跳转链接不建节点）");
+        eq(mdMarkers.length, 4, "markdown 定义标记数（跳转链接与旧语法不建节点）");
         eq(mdMarkers[0].getPath(), "1", "markdown 定义位置");
         eq(mdMarkers[0].getTitle(), "总览", "markdown 定义标题");
         eq(mdMarkers[0].getLine(), 1, "markdown 定义行号");
         eq(mdMarkers[1].getPath(), "2.3", "markdown 带空格标题位置");
         eq(mdMarkers[1].getTitle(), "后置 校验 v2", "markdown 带空格标题保留");
         eq(mdMarkers[1].getLine(), 2, "markdown 定义行号 2");
-        eq(mdMarkers[2].getPath(), "2", "markdown 旧注释语法兼容");
-        eq(mdMarkers[2].getTitle(), "第二章", "markdown 旧注释标题兼容");
+        eq(mdMarkers[2].getPath(), "2", "markdown 定义第二章位置");
+        eq(mdMarkers[2].getTitle(), "第二章", "markdown 定义第二章标题");
+        eq(mdMarkers[2].getLine(), 3, "markdown 定义第二章行号");
         eq(mdMarkers[3].getPath(), "2.3", "markdown 重复位置定义");
         eq(mdMarkers[3].getTitle(), "重复的定义", "markdown 重复位置定义标题");
-        eq(mdMarkers[3].getLine(), 11, "markdown 重复位置定义行号");
+        eq(mdMarkers[3].getLine(), 12, "markdown 重复位置定义行号");
         TocMarker[] mdNormMarkers = TocKt.scanToc("(toc:02.3:前导零)\n", "docs/demo.markdown");
         eq(mdNormMarkers.length, 1, "markdown 位置号规范化条数");
         eq(mdNormMarkers[0].getPath(), "2.3", "markdown 位置号规范化");
         TocNode[] mdRoots = TocKt.buildTocTree(mdMarkers);
         eq(mdRoots.length, 2, "markdown 顶层数");
-        eq(mdRoots[1].getPath(), "2", "markdown 旧注释第二章");
+        eq(mdRoots[1].getPath(), "2", "markdown 第二章");
         eq(mdRoots[1].getChildren().length, 1, "markdown 2.3 唯一子节点");
         TocNode md23 = mdRoots[1].getChildren()[0];
         eq(md23.getPath(), "2.3", "markdown 2.3 节点");
@@ -476,14 +483,16 @@ public final class PureSelfTest {
         check(mdPlan.getChanged(), "markdown 定义节点缩进应变化");
         eq(mdPlan.getRoots().length, 1, "markdown 缩进后顶层 1 个");
         eq(mdPlan.getRoots()[0].getChildren()[0].getPath(), "1.1", "markdown 缩进后第二章变 1.1");
+        eq(mdPlan.getRoots()[0].getChildren()[0].getTitle(), "第二章", "markdown 缩进后 1.1 标题");
         eq(mdPlan.getRoots()[0].getChildren()[0].getChildren()[0].getPath(), "1.1.1",
                 "markdown 缩进后 2.3 变 1.1.1");
         TocTextEdit[] mdEdits = TocKt.computeTocTextEditsForFile(tocMd, "docs/demo.md", mdPlan.getChanges());
-        eq(mdEdits.length, 4, "markdown 改写旧注释 + 两处定义 + 一处跳转链接共 4 处");
+        eq(mdEdits.length, 4, "markdown 改写三处定义 + 一处跳转链接共 4 处（旧语法不改写）");
         eq(applyTocEdits(tocMd, mdEdits),
                 "(toc:1:总览)\n"
                         + "(toc:1.1.1:后置 校验 v2)\n"
-                        + "<!-- toc[1.1][第二章] -->\n"
+                        + "(toc:1.1:第二章)\n"
+                        + "<!-- toc[2.3][旧语法不再识别] -->\n"
                         + "行内示例 `(toc:2.3:行内代码里的定义)` 与 `[代码里的](toc:2.3)` 不算\n"
                         + "```md\n"
                         + "(toc:2.3:围栏里的定义)\n"
@@ -495,7 +504,7 @@ public final class PureSelfTest {
                         + "<!-- (toc:2.3:注释里的定义) [注释里的](toc:2.3) -->\n"
                         + "[总览](toc:1)\n"
                         + "(toc:3:   ) (toc:0:非法序号)\n",
-                "markdown 自动改序号结果（定义与跳转链接同步改写；代码/图片/注释内保持不变）");
+                "markdown 自动改序号结果（定义与跳转链接同步改写；旧语法/代码/图片/注释内保持不变）");
         // 只在跳转链接引用节点、自身没有定义的文件，改序号时也要同步改写链接目标
         String onlyRefMd = "见 [见后置校验](toc:2.3)\n";
         TocTextEdit[] onlyRefEdits = TocKt.computeTocTextEditsForFile(onlyRefMd, "docs/ref.md", mdPlan.getChanges());

@@ -34,7 +34,7 @@ export class TocItem {
   ) {}
 }
 
-/** 大纲跳转树：扫描工作区注释里的 `toc[1.2][节点名]` 标记与 Markdown 定义 `(toc:1.2:节点名)`，按位置号拼成树，点击跳到对应文件对应行。 */
+/** 大纲跳转树：扫描工作区文件里的定义 `(toc:1.2:节点名)`（Markdown 里可配 `[节点名](toc:1.2)` 跳转链接），按位置号拼成树，点击跳到对应文件对应行。 */
 export class TocProvider
   implements vscode.TreeDataProvider<TocItem>, vscode.TreeDragAndDropController<TocItem>, vscode.Disposable
 {
@@ -70,10 +70,10 @@ export class TocProvider
     return this.applying;
   }
 
-  /** 编辑中的文档是否可能影响 TOC 树：当前文本含 toc[ / toc: 或上次扫描命中过该文件。 */
+  /** 编辑中的文档是否可能影响 TOC 树：当前文本含 toc: 或上次扫描命中过该文件。 */
   isRelevantDocument(doc: vscode.TextDocument): boolean {
     const text = doc.getText();
-    return this.hitUris.has(doc.uri.toString()) || text.includes('toc[') || text.includes('toc:');
+    return this.hitUris.has(doc.uri.toString()) || text.includes('toc:');
   }
 
   /** 清空缓存并通知视图重新扫描。 */
@@ -164,7 +164,7 @@ export class TocProvider
         }
         text = Buffer.from(bytes).toString('utf8');
       }
-      if (text.length > MAX_FILE_BYTES || (!text.includes('toc[') && !text.includes('toc:'))) {
+      if (text.length > MAX_FILE_BYTES || !text.includes('toc:')) {
         continue;
       }
       const rel = relPathOf(uri, folders);
@@ -176,10 +176,8 @@ export class TocProvider
         markers.push(...found);
         hitUris.add(uri.toString());
       }
-      // 含 Markdown 跳转链接/定义的文件都纳入改写范围（改序号时同步更新链接目标与定义）
-      if (found.length || text.includes('toc:')) {
-        uris.set(rel, uri);
-      }
+      // 含定义/跳转链接的文件都纳入改写范围（改序号时同步更新定义与链接目标）
+      uris.set(rel, uri);
     }
     this.uris = uris;
     this.hitUris = hitUris;
@@ -250,7 +248,7 @@ export class TocProvider
     it.id = n.placeholder ? `placeholder:${n.path}` : `marker:${n.file}:${n.line}:${n.title}`;
     if (n.placeholder) {
       it.description = '占位（缺少对应标记）';
-      it.tooltip = `位置 [${n.path}] 没有对应的 toc[${n.path}][节点名] 或 Markdown (toc:${n.path}:节点名) 定义，由子节点自动补出`;
+      it.tooltip = `位置 [${n.path}] 没有对应的 (toc:${n.path}:节点名) 定义，由子节点自动补出`;
       it.contextValue = 'tocPlaceholder';
       return it;
     }
@@ -430,7 +428,7 @@ export class TocProvider
             continue;
           }
         }
-        if (!text.includes('toc[') && !text.includes('toc:')) {
+        if (!text.includes('toc:')) {
           continue;
         }
         const edits = computeTocTextEditsForFile(text, rel, plan.changes);

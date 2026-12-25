@@ -162,12 +162,13 @@ console.log('✓ 提交图解析 + 路径归一化正确');
 
 // 9) TOC 大纲标记解析 + 树组装（与 PyCharm selfTest 同语义）
 const tocText =
-  '\uFEFF# toc[1][总览]\r\n' +
-  '// toc[1.2][配置说明]\r\n' +
-  '<!-- toc[1.10][第十项] -->\n' +
-  '* toc[1.9][第九项]\n' +
-  'x = 1  # toc[2][常见问题] toc[2.1][启动失败] toc[2.1][重复的启动失败]\n' +
-  '# toc[0][非法序号] toc[1.a][非法位置] toc[3][] toc[4][   ] toc[3.2][缺父节点]\n' +
+  '\uFEFF# (toc:1:总览)\r\n' +
+  '// (toc:1.2:配置说明)\r\n' +
+  '<!-- (toc:1.10:第十项) -->\n' +
+  '* (toc:1.9:第九项)\n' +
+  'x = 1  # (toc:2:常见问题) (toc:2.1:启动失败) (toc:2.1:重复的启动失败)\n' +
+  '# (toc:0:非法序号) (toc:1.a:非法位置) (toc:3:) (toc:4:   ) (toc:3.2:缺父节点)\n' +
+  '# toc[9][旧语法不再识别]\n' +
   '# 普通注释没有标记\n';
 const tocMarkers = core.scanToc(tocText, 'docs/demo.py');
 assert.equal(tocMarkers.length, 8);
@@ -245,7 +246,7 @@ function applyTocEdits(text, edits) {
   return lines.join('\n');
 }
 
-const editBase = '# toc[1][总览]\n# toc[1.1][配置]\n# toc[2][常见问题]\n# toc[2.1][启动失败]\n';
+const editBase = '# (toc:1:总览)\n# (toc:1.1:配置)\n# (toc:2:常见问题)\n# (toc:2.1:启动失败)\n';
 const editRoots = core.buildTocTree(core.scanToc(editBase, 'doc.py'));
 const indentPlan = core.editTocIndent(editRoots, ['2']);
 assert.equal(indentPlan.changed, true);
@@ -263,7 +264,7 @@ const indentEdits = core.computeTocTextEdits(editBase, indentPlan.changes);
 assert.equal(indentEdits.length, 2);
 assert.equal(
   applyTocEdits(editBase, indentEdits),
-  '# toc[1][总览]\n# toc[1.1][配置]\n# toc[1.2][常见问题]\n# toc[1.2.1][启动失败]\n',
+  '# (toc:1:总览)\n# (toc:1.1:配置)\n# (toc:1.2:常见问题)\n# (toc:1.2.1:启动失败)\n',
 );
 const firstIndent = core.editTocIndent(editRoots, ['1']);
 assert.equal(firstIndent.changed, false);
@@ -271,7 +272,7 @@ assert.ok(firstIndent.message.length > 0, '不能缩进时应给出提示');
 assert.equal(core.editTocOutdent(editRoots, ['1']).changed, false);
 
 // 环形编号交换：一次性匹配原文本
-const swapText = '# toc[1][A]\n# toc[2][B]\n# toc[3][C]\n';
+const swapText = '# (toc:1:A)\n# (toc:2:B)\n# (toc:3:C)\n';
 const swapRoots = core.buildTocTree(core.scanToc(swapText, 'swap.py'));
 const swapPlan = core.editTocMoveBefore(swapRoots, ['3'], '1');
 assert.equal(swapPlan.changed, true);
@@ -282,11 +283,11 @@ assert.equal(swapMap['2'], '3');
 assert.equal(swapMap['3'], '1');
 assert.equal(
   applyTocEdits(swapText, core.computeTocTextEdits(swapText, swapPlan.changes)),
-  '# toc[2][A]\n# toc[3][B]\n# toc[1][C]\n',
+  '# (toc:2:A)\n# (toc:3:B)\n# (toc:1:C)\n',
 );
 
 // 多选连续块缩进 / 取消缩进
-const blockText = '# toc[1][A]\n# toc[2][B]\n# toc[3][C]\n# toc[4][D]\n';
+const blockText = '# (toc:1:A)\n# (toc:2:B)\n# (toc:3:C)\n# (toc:4:D)\n';
 const blockRoots = core.buildTocTree(core.scanToc(blockText, 'block.py'));
 const blockIndent = core.editTocIndent(blockRoots, ['2', '3']);
 assert.equal(blockIndent.changed, true);
@@ -295,7 +296,7 @@ assert.deepEqual(blockIndent.roots[0].children.map((n) => n.title), ['B', 'C']);
 assert.equal(blockIndent.roots[1].path, '2');
 assert.equal(blockIndent.roots[1].title, 'D');
 const blockIndented = applyTocEdits(blockText, core.computeTocTextEdits(blockText, blockIndent.changes));
-assert.equal(blockIndented, '# toc[1][A]\n# toc[1.1][B]\n# toc[1.2][C]\n# toc[2][D]\n');
+assert.equal(blockIndented, '# (toc:1:A)\n# (toc:1.1:B)\n# (toc:1.2:C)\n# (toc:2:D)\n');
 const blockOutdent = core.editTocOutdent(blockIndent.roots, ['1.1', '1.2']);
 assert.equal(blockOutdent.changed, true);
 assert.equal(blockOutdent.roots.length, 4);
@@ -305,16 +306,16 @@ assert.equal(
 );
 
 // 占位父节点：子节点取消缩进后空占位被清理
-const phText = '# toc[1][A]\n# toc[3.1][C]\n';
+const phText = '# (toc:1:A)\n# (toc:3.1:C)\n';
 const phRoots = core.buildTocTree(core.scanToc(phText, 'ph.py'));
 const phOutdent = core.editTocOutdent(phRoots, ['3.1']);
 assert.equal(phOutdent.changed, true);
 assert.deepEqual(phOutdent.roots.map((n) => n.title), ['A', 'C']);
 assert.equal(phOutdent.roots[1].path, '2');
-assert.equal(applyTocEdits(phText, core.computeTocTextEdits(phText, phOutdent.changes)), '# toc[1][A]\n# toc[2][C]\n');
+assert.equal(applyTocEdits(phText, core.computeTocTextEdits(phText, phOutdent.changes)), '# (toc:1:A)\n# (toc:2:C)\n');
 
 // 拖到节点上：同父级越过目标重排；跨父级挂目标末尾；禁止自身/子节点
-const dropText = '# toc[1][A]\n# toc[1.1][A1]\n# toc[2][B]\n';
+const dropText = '# (toc:1:A)\n# (toc:1.1:A1)\n# (toc:2:B)\n';
 const dropRoots = core.buildTocTree(core.scanToc(dropText, 'drop.py'));
 const dropCross = core.editTocDropOn(dropRoots, ['2'], '1.1');
 assert.equal(dropCross.changed, true);
@@ -328,7 +329,7 @@ assert.equal(core.editTocDropOn(dropRoots, ['1'], '1.1').changed, false);
 assert.equal(core.editTocDropOn(dropRoots, ['1'], '1').changed, false);
 
 // 同位置重复标记都改写；单行多标记与非法标记互不影响
-const dupText = '# toc[1][A]\n# toc[2][B]\n# toc[2][B2]\n';
+const dupText = '# (toc:1:A)\n# (toc:2:B)\n# (toc:2:B2)\n';
 const dupRoots = core.buildTocTree(core.scanToc(dupText, 'dup.py'));
 const dupPlan = core.editTocIndent(dupRoots, ['2']);
 assert.deepEqual(
@@ -338,11 +339,11 @@ assert.deepEqual(
 );
 const dupEdits = core.computeTocTextEdits(dupText, dupPlan.changes);
 assert.equal(dupEdits.length, 2);
-assert.equal(applyTocEdits(dupText, dupEdits), '# toc[1][A]\n# toc[1.1][B]\n# toc[1.1][B2]\n');
+assert.equal(applyTocEdits(dupText, dupEdits), '# (toc:1:A)\n# (toc:1.1:B)\n# (toc:1.1:B2)\n');
 
 // 下移并空出序号：节点及后续同级的后代同步改序号，已有空号也保留
 const shiftText =
-  '# toc[1][A]\n# toc[2][B]\n# toc[2.1][B1]\n# toc[2.2][B2]\n# toc[3][C]\n# toc[3.1][C1]\n';
+  '# (toc:1:A)\n# (toc:2:B)\n# (toc:2.1:B1)\n# (toc:2.2:B2)\n# (toc:3:C)\n# (toc:3.1:C1)\n';
 const shiftRoots = core.buildTocTree(core.scanToc(shiftText, 'shift.py'));
 const shiftPlan = core.editTocShiftDown(shiftRoots, '2', 2);
 assert.equal(shiftPlan.changed, true);
@@ -354,7 +355,7 @@ const shiftEdits = core.computeTocTextEdits(shiftText, shiftPlan.changes);
 assert.equal(shiftEdits.length, 5);
 assert.equal(
   applyTocEdits(shiftText, shiftEdits),
-  '# toc[1][A]\n# toc[4][B]\n# toc[4.1][B1]\n# toc[4.2][B2]\n# toc[5][C]\n# toc[5.1][C1]\n',
+  '# (toc:1:A)\n# (toc:4:B)\n# (toc:4.1:B1)\n# (toc:4.2:B2)\n# (toc:5:C)\n# (toc:5.1:C1)\n',
 );
 const shiftAgain = core.editTocShiftDown(shiftPlan.roots, '4', 2);
 assert.deepEqual(shiftAgain.roots.map((n) => n.path), ['1', '6', '7']);
@@ -363,22 +364,22 @@ const nestedShift = core.editTocShiftDown(shiftRoots, '2.1', 2);
 assert.deepEqual(nestedShift.roots[1].children.map((n) => n.path), ['2.3', '2.4']);
 assert.equal(nestedShift.roots[2].path, '3');
 assert.equal(core.editTocShiftDown(shiftRoots, '2', 0).changed, false);
-const shiftDupText = '# toc[1][A]\n# toc[2][B]\n# toc[2][B2]\n';
+const shiftDupText = '# (toc:1:A)\n# (toc:2:B)\n# (toc:2:B2)\n';
 const shiftDupRoots = core.buildTocTree(core.scanToc(shiftDupText, 'shiftdup.py'));
 const shiftDupPlan = core.editTocShiftDown(shiftDupRoots, '2', 2);
 assert.equal(shiftDupPlan.roots[1].occurrences.length, 2);
 const shiftDupEdits = core.computeTocTextEdits(shiftDupText, shiftDupPlan.changes);
 assert.equal(shiftDupEdits.length, 2);
-assert.equal(applyTocEdits(shiftDupText, shiftDupEdits), '# toc[1][A]\n# toc[4][B]\n# toc[4][B2]\n');
-const inlineText = 'x = 1  # toc[1][A] toc[2][B]\n# toc[0][bad] toc[3][C]\n';
+assert.equal(applyTocEdits(shiftDupText, shiftDupEdits), '# (toc:1:A)\n# (toc:4:B)\n# (toc:4:B2)\n');
+const inlineText = 'x = 1  # (toc:1:A) (toc:2:B)\n# (toc:0:bad) (toc:3:C)\n';
 const inlineRoots = core.buildTocTree(core.scanToc(inlineText, 'inline.py'));
 const inlinePlan = core.editTocMoveBefore(inlineRoots, ['3'], '1');
 assert.equal(
   applyTocEdits(inlineText, core.computeTocTextEdits(inlineText, inlinePlan.changes)),
-  'x = 1  # toc[2][A] toc[3][B]\n# toc[0][bad] toc[1][C]\n',
+  'x = 1  # (toc:2:A) (toc:3:B)\n# (toc:0:bad) (toc:1:C)\n',
 );
 // HTML 文档里的源码片段（<pre> 内）不是注释，不能算 toc 标记，也不能被改写
-const htmlDoc = '<html>\n<pre>\n  toc[1][入口]\n</pre>\n<!-- toc[2][说明] -->\n</html>\n';
+const htmlDoc = '<html>\n<pre>\n  (toc:1:入口) toc[9][旧语法]\n</pre>\n<!-- (toc:2:说明) -->\n</html>\n';
 const htmlMarkers = core.scanToc(htmlDoc, 'docs/demo.html');
 assert.equal(htmlMarkers.length, 1);
 assert.equal(htmlMarkers[0].path, '2');
@@ -386,14 +387,22 @@ assert.equal(htmlMarkers[0].title, '说明');
 assert.equal(htmlMarkers[0].line, 5);
 const htmlEdits = core.computeTocTextEditsForFile(htmlDoc, 'docs/demo.html', [{ oldPath: '2', newPath: '3' }]);
 assert.equal(htmlEdits.length, 1);
-assert.equal(applyTocEdits(htmlDoc, htmlEdits), '<html>\n<pre>\n  toc[1][入口]\n</pre>\n<!-- toc[3][说明] -->\n</html>\n');
+assert.equal(applyTocEdits(htmlDoc, htmlEdits), '<html>\n<pre>\n  (toc:1:入口) toc[9][旧语法]\n</pre>\n<!-- (toc:3:说明) -->\n</html>\n');
+const oldSyntaxText = '# toc[1][A]\n';
+assert.equal(core.scanToc(oldSyntaxText, 'docs/old.py').length, 0, '旧 toc[...] 语法不再识别');
+assert.equal(
+  core.computeTocTextEditsForFile(oldSyntaxText, 'docs/old.md', [{ oldPath: '1', newPath: '2' }]).length,
+  0,
+  '旧 toc[...] 语法不再改写',
+);
 console.log('✓ TOC 缩进/取消缩进/拖拽排序 + 自动改序号（环形/重复/占位/单行多标记）正确');
 
 // Markdown 定义 (toc:2.3:节点名) + 跳转链接 [节点名](toc:2.3)：只有定义建树，链接只用于跳转与随序号改写
 const tocMd =
   '(toc:1:总览)\n' +
   '(toc:2.3:后置 校验 v2)\n' +
-  '<!-- toc[2][第二章] -->\n' +
+  '(toc:2:第二章)\n' +
+  '<!-- toc[2.3][旧语法不再识别] -->\n' +
   '行内示例 `(toc:2.3:行内代码里的定义)` 与 `[代码里的](toc:2.3)` 不算\n' +
   '```md\n' +
   '(toc:2.3:围栏里的定义)\n' +
@@ -415,9 +424,10 @@ assert.equal(mdMarkers[1].title, '后置 校验 v2');
 assert.equal(mdMarkers[1].line, 2);
 assert.equal(mdMarkers[2].path, '2');
 assert.equal(mdMarkers[2].title, '第二章');
+assert.equal(mdMarkers[2].line, 3);
 assert.equal(mdMarkers[3].path, '2.3');
 assert.equal(mdMarkers[3].title, '重复的定义');
-assert.equal(mdMarkers[3].line, 11);
+assert.equal(mdMarkers[3].line, 12);
 const mdNormMarkers = core.scanToc('(toc:02.3:前导零)\n', 'docs/demo.markdown');
 assert.equal(mdNormMarkers.length, 1);
 assert.equal(mdNormMarkers[0].path, '2.3');
@@ -435,14 +445,16 @@ const mdPlan = core.editTocIndent(mdRoots, ['2']);
 assert.equal(mdPlan.changed, true);
 assert.equal(mdPlan.roots.length, 1);
 assert.equal(mdPlan.roots[0].children[0].path, '1.1');
+assert.equal(mdPlan.roots[0].children[0].title, '第二章');
 assert.equal(mdPlan.roots[0].children[0].children[0].path, '1.1.1');
 const mdEdits = core.computeTocTextEditsForFile(tocMd, 'docs/demo.md', mdPlan.changes);
-assert.equal(mdEdits.length, 4);
+assert.equal(mdEdits.length, 4, '旧语法不改写：三处定义 + 一处跳转链接');
 assert.equal(
   applyTocEdits(tocMd, mdEdits),
   '(toc:1:总览)\n' +
     '(toc:1.1.1:后置 校验 v2)\n' +
-    '<!-- toc[1.1][第二章] -->\n' +
+    '(toc:1.1:第二章)\n' +
+    '<!-- toc[2.3][旧语法不再识别] -->\n' +
     '行内示例 `(toc:2.3:行内代码里的定义)` 与 `[代码里的](toc:2.3)` 不算\n' +
     '```md\n' +
     '(toc:2.3:围栏里的定义)\n' +

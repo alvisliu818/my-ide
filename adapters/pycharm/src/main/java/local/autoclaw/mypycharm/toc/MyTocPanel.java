@@ -85,10 +85,11 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 大纲跳转树面板：扫描工作区注释里的 `toc[1.2][节点名]` 标记与 Markdown 定义
- * `(toc:1.2:节点名)`，按位置号组装成树（对齐 VS Code 适配层的 toc.ts，解析/排序/占位/编辑逻辑都在 core 的 Toc.kt）。
+ * 大纲跳转树面板：扫描工作区文件里的 toc 定义 `(toc:1.2:节点名)`，
+ * 按位置号组装成树（对齐 VS Code 适配层的 toc.ts，解析/排序/占位/编辑逻辑都在 core 的 Toc.kt）。
+ * Markdown 跳转链接 `[节点名](toc:1.2)` 只用于跳转与随序号改写，不产生节点。
  * 点击节点打开定义所在文件并定位到对应行（单击保持树焦点与选中，双击/回车把焦点移到编辑器）。
- * 支持多选、Tab/Shift+Tab 缩进/取消缩进、拖拽排序，并自动改写所有受影响标记与 Markdown 跳转链接的序号。
+ * 支持多选、Tab/Shift+Tab 缩进/取消缩进、拖拽排序，并自动改写所有受影响定义与 Markdown 跳转链接的序号。
  */
 public final class MyTocPanel extends SimpleToolWindowPanel implements Disposable {
     private static final Logger LOG = Logger.getInstance(MyTocPanel.class);
@@ -299,7 +300,7 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
                         return;
                     }
                     String text = readText(fe.file());
-                    if (text == null || (!text.contains("toc[") && !text.contains("toc:"))) {
+                    if (text == null || !text.contains("toc:")) {
                         continue;
                     }
                     TocMarker[] found = TocKt.scanToc(text, fe.rel());
@@ -307,9 +308,7 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
                         markers.addAll(Arrays.asList(found));
                     }
                     // 跳转链接所在文件即使没有定义也要纳入改写范围（改序号时同步更新链接目标）
-                    if (found.length > 0 || text.contains("toc:")) {
-                        fileMap.put(fe.rel(), fe.file());
-                    }
+                    fileMap.put(fe.rel(), fe.file());
                 }
                 TocNode[] treeRoots = TocKt.buildTocTree(markers.toArray(new TocMarker[0]));
                 int fileCount = files.size();
@@ -962,9 +961,9 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             if (n.getPlaceholder()) {
                 // 节点名前带位置序号（如「3 未命名」）；不显示图标
                 append(n.getPath() + " " + n.getTitle(), SimpleTextAttributes.GRAYED_ATTRIBUTES);
-                append("  占位（缺少对应标记）", SimpleTextAttributes.GRAYED_ATTRIBUTES);
-                setToolTipText("位置 [" + n.getPath() + "] 没有对应的 toc[" + n.getPath()
-                        + "][节点名] 或 Markdown (toc:" + n.getPath() + ":节点名) 定义");
+                append("  占位（缺少对应定义）", SimpleTextAttributes.GRAYED_ATTRIBUTES);
+                setToolTipText("位置 [" + n.getPath() + "] 没有对应的 (toc:" + n.getPath()
+                        + ":节点名) 定义");
                 return;
             }
             append(n.getPath() + " " + n.getTitle(), SimpleTextAttributes.REGULAR_ATTRIBUTES);
