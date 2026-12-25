@@ -82,6 +82,25 @@ assert.equal(mt.pathPart, 'src/app.py');
 assert.equal(mt.memberPart, 'ru');
 assert.equal(mt.hasMember, true);
 assert.equal(core.parseWikiTarget('../a/b/').dirPart, '../a/b/');
+const pqDot = core.parsePathQuery('./.');
+assert.equal(pqDot.dirPart, './');
+assert.equal(pqDot.mode, 'files');
+assert.equal(pqDot.relative, true);
+const pqSlash = core.parsePathQuery('.//');
+assert.equal(pqSlash.dirPart, './');
+assert.equal(pqSlash.mode, 'dirs');
+const pqDotQuery = core.parsePathQuery('./.py');
+assert.equal(pqDotQuery.mode, 'files');
+assert.equal(pqDotQuery.filter, 'py');
+const pqNested = core.parsePathQuery('./sub//src');
+assert.equal(pqNested.dirPart, './sub/');
+assert.equal(pqNested.mode, 'dirs');
+assert.equal(pqNested.filter, 'src');
+const pqWorkspace = core.parsePathQuery('src/.');
+assert.equal(pqWorkspace.dirPart, 'src/');
+assert.equal(pqWorkspace.mode, 'files');
+assert.equal(pqWorkspace.relative, false);
+assert.equal(core.parsePathQuery('src//').mode, 'dirs');
 const wikiLinks = core.scanWikiLinks(
   '见 [[ai-service/atguigu/infrastructure/db.py]]、[[pkg/app.py:handle]] 以及 [[a [b]]]',
 );
