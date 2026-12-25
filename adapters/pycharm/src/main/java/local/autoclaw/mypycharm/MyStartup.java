@@ -20,6 +20,9 @@ public final class MyStartup implements ProjectActivity {
         project.getMessageBus()
                 .connect(project)
                 .subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, new MarkdownEditorListener(project));
+        project.getMessageBus()
+                .connect(project)
+                .subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, new SameProjectSplitListener());
         ApplicationManager.getApplication().invokeLater(() -> {
             if (project.isDisposed()) {
                 return;
