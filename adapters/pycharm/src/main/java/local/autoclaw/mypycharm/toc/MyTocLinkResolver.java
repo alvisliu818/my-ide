@@ -1,5 +1,7 @@
 package local.autoclaw.mypycharm.toc;
 
+import com.intellij.lang.Language;
+import com.intellij.navigation.ItemPresentation;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
@@ -7,6 +9,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.Key;
+import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VFileProperty;
 import com.intellij.openapi.vfs.VfsUtilCore;
@@ -15,6 +18,7 @@ import com.intellij.openapi.vfs.VirtualFileManager;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiManager;
+import com.intellij.psi.impl.FakePsiElement;
 import com.intellij.psi.util.CachedValue;
 import com.intellij.psi.util.CachedValueProvider;
 import com.intellij.psi.util.CachedValuesManager;
@@ -75,9 +79,93 @@ final class MyTocLinkResolver {
                 int line = Math.max(0, Math.min(hit.line() - 1, Math.max(0, doc.getLineCount() - 1)));
                 offset = Math.min(doc.getLineStartOffset(line), doc.getTextLength());
             }
-            PsiElement element = psiFile.findElementAt(offset);
-            return element != null ? element : psiFile;
+            // 直接返回该行行首的 PSI 元素不可行：比如 Python 三引号字符串里的定义，整段字符串是同一个 PSI
+            // 元素，导航会跳到开头的三引号。这里返回一个以目标行偏移为 getTextOffset() 的虚拟元素，
+            // 让 Ctrl+Click / 跳转到声明按实际行号打开文件。
+            return new TocNavigationTarget(psiFile, offset, hit.title());
         });
+    }
+
+    private static final class TocNavigationTarget extends FakePsiElement {
+        private final PsiFile file;
+        private final int offset;
+        private final String title;
+
+        private TocNavigationTarget(PsiFile file, int offset, String title) {
+            this.file = file;
+            this.offset = offset;
+            this.title = title;
+        }
+
+        @Override
+        public PsiElement getParent() {
+            return file;
+        }
+
+        @Override
+        public PsiFile getContainingFile() {
+            return file;
+        }
+
+        @Override
+        public Project getProject() {
+            return file.getProject();
+        }
+
+        @Override
+        public boolean isValid() {
+            return file.isValid();
+        }
+
+        @Override
+        public boolean isPhysical() {
+            return file.isPhysical();
+        }
+
+        @Override
+        public int getTextOffset() {
+            return offset;
+        }
+
+        @Override
+        public TextRange getTextRange() {
+            return TextRange.from(offset, 0);
+        }
+
+        @Override
+        public String getText() {
+            return "";
+        }
+
+        @Override
+        public Language getLanguage() {
+            return file.getLanguage();
+        }
+
+        @Override
+        public PsiElement getNavigationElement() {
+            return this;
+        }
+
+        @Override
+        public String getName() {
+            return title;
+        }
+
+        @Override
+        public ItemPresentation getPresentation() {
+            return this;
+        }
+
+        @Override
+        public String getPresentableText() {
+            return title;
+        }
+
+        @Override
+        public String getLocationString() {
+            return file.getName();
+        }
     }
 
     private static Map<String, Hit> cachedIndex(Project project) {
