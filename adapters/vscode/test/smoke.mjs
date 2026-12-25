@@ -82,6 +82,18 @@ assert.equal(mt.pathPart, 'src/app.py');
 assert.equal(mt.memberPart, 'ru');
 assert.equal(mt.hasMember, true);
 assert.equal(core.parseWikiTarget('../a/b/').dirPart, '../a/b/');
+const wikiLinks = core.scanWikiLinks(
+  '见 [[ai-service/atguigu/infrastructure/db.py]]、[[pkg/app.py:handle]] 以及 [[a [b]]]',
+);
+assert.equal(wikiLinks.length, 2);
+assert.equal(wikiLinks[0].rawTarget, 'ai-service/atguigu/infrastructure/db.py');
+assert.equal(wikiLinks[0].pathPart, 'ai-service/atguigu/infrastructure/db.py');
+assert.equal(wikiLinks[0].hasMember, false);
+assert.equal(wikiLinks[0].start, 2);
+assert.equal(wikiLinks[0].end, 45);
+assert.equal(wikiLinks[1].pathPart, 'pkg/app.py');
+assert.equal(wikiLinks[1].memberPart, 'handle');
+assert.equal(wikiLinks[1].hasMember, true);
 const scan = core.scanPythonSymbols(
   'class Foo:\n    def bar(self):\n        for i in range(3):\n            x = i\nwhile x:\n    x -= 1\n',
 );
