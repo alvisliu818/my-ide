@@ -40,8 +40,12 @@
                                implementationClass="local.autoclaw.mypycharm.completion.MyCompletionConfidence"
                                order="first"/>
         <typedHandler implementation="local.autoclaw.mypycharm.completion.MyTypedHandler"/>
-        <completion.contributor id="myPycharmTocCompletion"
-                                language="any"
+        <completion.contributor id="myPycharmTocCompletionPython"
+                                language="Python"
+                                implementationClass="local.autoclaw.mypycharm.toc.MyTocCompletionContributor"
+                                order="first"/>
+        <completion.contributor id="myPycharmTocCompletionMarkdown"
+                                language="Markdown"
                                 implementationClass="local.autoclaw.mypycharm.toc.MyTocCompletionContributor"
                                 order="first"/>
         <completion.confidence language="any"

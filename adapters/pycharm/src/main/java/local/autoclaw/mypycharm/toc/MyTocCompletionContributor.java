@@ -9,6 +9,7 @@ import com.intellij.codeInsight.completion.CompletionType;
 import com.intellij.codeInsight.completion.InsertHandler;
 import com.intellij.codeInsight.completion.InsertionContext;
 import com.intellij.codeInsight.completion.PrefixMatcher;
+import com.intellij.codeInsight.completion.PrioritizedLookupElement;
 import com.intellij.codeInsight.lookup.LookupElement;
 import com.intellij.codeInsight.lookup.LookupElementBuilder;
 import com.intellij.openapi.diagnostic.Logger;
@@ -100,7 +101,7 @@ public final class MyTocCompletionContributor extends CompletionContributor {
                     if (ctx.mode() == MyTocCompletionSupport.Mode.LINK_TARGET) {
                         builder = builder.withTailText(" " + entry.title(), true);
                     }
-                    LookupElement el = builder;
+                    LookupElement el = PrioritizedLookupElement.withPriority(builder, 1000.0);
                     el.putUserData(ENTRY_KEY, entry);
                     rs.addElement(el);
                 }
