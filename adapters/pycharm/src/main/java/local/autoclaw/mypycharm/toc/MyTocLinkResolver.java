@@ -6,6 +6,7 @@ import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ProjectFileIndex;
 import com.intellij.openapi.roots.ProjectRootManager;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.LocalFileSystem;
@@ -54,9 +55,6 @@ final class MyTocLinkResolver {
     private record CachedIndex(Index index, long epoch) {
     }
 
-    private record Hit(String absPath, int line, String title) {
-    }
-
     private record FileEntry(VirtualFile file, String rel) {
     }
 
@@ -69,9 +67,8 @@ final class MyTocLinkResolver {
     }
 
     static final class Index {
-        final Map<String, Hit> firstByPath = new HashMap<>();
-        final Map<String, List<Occurrence>> byPath = new HashMap<>();
         final List<Entry> entries = new ArrayList<>();
+        final Map<String, List<Occurrence>> byPath = new HashMap<>();
     }
 
     /** 保存/新建/删除/移动文件后调用：下次读取会重建项目索引。 */
@@ -88,8 +85,13 @@ final class MyTocLinkResolver {
             if (project.isDisposed()) {
                 return null;
             }
-            Map<String, Hit> index = index(project).firstByPath;
-            Hit hit = index.get(tocPath);
+            Entry hit = null;
+            for (Entry e : liveEntries(project, null)) {
+                if (e.path().equals(tocPath)) {
+                    hit = e;
+                    break;
+                }
+            }
             if (hit == null) {
                 return null;
             }
@@ -114,49 +116,51 @@ final class MyTocLinkResolver {
         });
     }
 
-    /** 补全候选：项目内其他文件的缓存定义 + 当前文档实时定义（排除当前文件的旧缓存副本）。 */
+    /** 补全候选：项目内其他文件的缓存定义 + 当前文档与所有未保存文档的实时定义（排除其旧缓存副本）。 */
     static List<Entry> completionEntries(@NotNull Project project, @Nullable VirtualFile currentFile) {
         return ReadAction.compute(() -> {
             if (project.isDisposed()) {
                 return List.of();
             }
-            Index snapshot = index(project);
-            String curAbs = currentFile != null ? currentFile.getPath() : null;
-            List<Entry> out = new ArrayList<>();
-            for (Entry e : snapshot.entries) {
-                if (curAbs == null || !e.absPath().equals(curAbs)) {
-                    out.add(e);
-                }
-            }
-            if (currentFile != null && currentFile.isValid()) {
-                String text = readText(currentFile);
-                if (text != null && text.contains("(toc:")) {
-                    String rel = relPathOf(currentFile, project.getBasePath());
-                    for (TocDefinitionSpan sp : TocKt.scanTocDefinitionSpans(text, rel)) {
-                        out.add(new Entry(sp.getPath(), sp.getTitle(), rel, curAbs, sp.getLine()));
-                    }
-                }
-            }
-            out.sort(Comparator.comparing((Entry e) -> e.path(), MyTocLinkResolver::compareTocPaths)
-                    .thenComparingInt(Entry::line)
-                    .thenComparing(Entry::title));
-            return out;
+            return liveEntries(project, currentFile);
         });
     }
 
-    /** 位置号 -> 全部定义位置（其他文件缓存 + 当前文档实时）。 */
+    /**
+     * 缓存索引（只含磁盘已保存内容）+ 当前文档/所有未保存文档的实时扫描。
+     * 其他文件里尚未保存的新定义、删除、改序号也能立即反映到补全、跳转与重复检查中。
+     */
+    private static List<Entry> liveEntries(@NotNull Project project, @Nullable VirtualFile currentFile) {
+        Index snapshot = index(project);
+        Map<String, VirtualFile> liveFiles = liveFiles(project, currentFile);
+        List<Entry> out = new ArrayList<>();
+        for (Entry e : snapshot.entries) {
+            if (!liveFiles.containsKey(e.absPath())) {
+                out.add(e);
+            }
+        }
+        for (VirtualFile vf : liveFiles.values()) {
+            addLiveEntries(project, vf, out);
+        }
+        out.sort(Comparator.comparing((Entry e) -> e.path(), MyTocLinkResolver::compareTocPaths)
+                .thenComparingInt(Entry::line)
+                .thenComparing(Entry::title));
+        return out;
+    }
+
+    /** 位置号 -> 全部定义位置（其他文件缓存 + 当前文档与未保存文档实时）。 */
     static Map<String, List<Occurrence>> occurrences(@NotNull Project project, @Nullable VirtualFile currentFile) {
         return ReadAction.compute(() -> {
             if (project.isDisposed()) {
                 return Map.of();
             }
             Index snapshot = index(project);
-            String curAbs = currentFile != null ? currentFile.getPath() : null;
+            Map<String, VirtualFile> liveFiles = liveFiles(project, currentFile);
             Map<String, List<Occurrence>> out = new LinkedHashMap<>();
             for (Map.Entry<String, List<Occurrence>> e : snapshot.byPath.entrySet()) {
                 List<Occurrence> kept = new ArrayList<>();
                 for (Occurrence o : e.getValue()) {
-                    if (curAbs == null || !o.absPath().equals(curAbs)) {
+                    if (!liveFiles.containsKey(o.absPath())) {
                         kept.add(o);
                     }
                 }
@@ -164,18 +168,67 @@ final class MyTocLinkResolver {
                     out.put(e.getKey(), kept);
                 }
             }
-            if (currentFile != null && currentFile.isValid()) {
-                String text = readText(currentFile);
-                if (text != null && text.contains("(toc:")) {
-                    String rel = relPathOf(currentFile, project.getBasePath());
-                    for (TocDefinitionSpan sp : TocKt.scanTocDefinitionSpans(text, rel)) {
-                        out.computeIfAbsent(sp.getPath(), k -> new ArrayList<>())
-                                .add(new Occurrence(rel, curAbs, sp.getLine(), sp.getTitle()));
-                    }
-                }
+            for (VirtualFile vf : liveFiles.values()) {
+                addLiveOccurrences(project, vf, out);
             }
             return out;
         });
+    }
+
+    private static Map<String, VirtualFile> liveFiles(@NotNull Project project, @Nullable VirtualFile currentFile) {
+        Map<String, VirtualFile> live = new LinkedHashMap<>();
+        if (currentFile != null && currentFile.isValid()) {
+            live.put(currentFile.getPath(), currentFile);
+        }
+        FileDocumentManager fdm = FileDocumentManager.getInstance();
+        ProjectFileIndex fileIndex = ProjectFileIndex.getInstance(project);
+        for (Document doc : fdm.getUnsavedDocuments()) {
+            VirtualFile vf = fdm.getFile(doc);
+            if (vf == null || !vf.isValid()) {
+                continue;
+            }
+            if (!fileIndex.isInContent(vf) || fileIndex.isExcluded(vf) || isInExcludedDir(project, vf)) {
+                continue;
+            }
+            live.putIfAbsent(vf.getPath(), vf);
+        }
+        return live;
+    }
+
+    private static boolean isInExcludedDir(@NotNull Project project, @NotNull VirtualFile vf) {
+        String rel = relPathOf(vf, project.getBasePath());
+        for (String seg : rel.split("/")) {
+            if (MyTocPanel.EXCLUDED_DIRS.contains(seg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void addLiveEntries(@NotNull Project project, @NotNull VirtualFile vf, @NotNull List<Entry> out) {
+        String text = readText(vf);
+        if (text == null || !text.contains("(toc:")) {
+            return;
+        }
+        String rel = relPathOf(vf, project.getBasePath());
+        String abs = vf.getPath();
+        for (TocDefinitionSpan sp : TocKt.scanTocDefinitionSpans(text, rel)) {
+            out.add(new Entry(sp.getPath(), sp.getTitle(), rel, abs, sp.getLine()));
+        }
+    }
+
+    private static void addLiveOccurrences(@NotNull Project project, @NotNull VirtualFile vf,
+                                           @NotNull Map<String, List<Occurrence>> out) {
+        String text = readText(vf);
+        if (text == null || !text.contains("(toc:")) {
+            return;
+        }
+        String rel = relPathOf(vf, project.getBasePath());
+        String abs = vf.getPath();
+        for (TocDefinitionSpan sp : TocKt.scanTocDefinitionSpans(text, rel)) {
+            out.computeIfAbsent(sp.getPath(), k -> new ArrayList<>())
+                    .add(new Occurrence(rel, abs, sp.getLine(), sp.getTitle()));
+        }
     }
 
     private static Index index(Project project) {
@@ -285,7 +338,8 @@ final class MyTocLinkResolver {
         List<TocMarker> markers = new ArrayList<>();
         Map<String, String> absByRel = new HashMap<>();
         for (FileEntry fe : files) {
-            String text = readText(fe.file());
+            // 缓存只保存已落盘内容；未保存文档由 liveEntries/liveOccurrences 每次实时叠加。
+            String text = readDiskText(fe.file());
             if (text == null || !text.contains("(toc:")) {
                 continue;
             }
@@ -327,7 +381,6 @@ final class MyTocLinkResolver {
         Occurrence occ = new Occurrence(rel, absPath, line, title);
         index.entries.add(new Entry(path, title, rel, absPath, line));
         index.byPath.computeIfAbsent(path, k -> new ArrayList<>()).add(occ);
-        index.firstByPath.putIfAbsent(path, new Hit(absPath, line, title));
     }
 
     private static int compareTocPaths(String a, String b) {
@@ -370,6 +423,20 @@ final class MyTocLinkResolver {
         }
     }
 
+    /** 读取已保存到磁盘/VFS 的文本（不受未保存 Document 影响），用于构建项目级缓存索引。 */
+    @Nullable
+    private static String readDiskText(VirtualFile vf) {
+        if (!vf.isValid()) {
+            return null;
+        }
+        try {
+            return VfsUtilCore.loadText(vf);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** 读取实时文本：优先取已打开的 Document（含未保存修改），否则读取磁盘内容。 */
     @Nullable
     static String readText(VirtualFile vf) {
         if (!vf.isValid()) {
@@ -379,11 +446,7 @@ final class MyTocLinkResolver {
         if (doc != null) {
             return doc.getText();
         }
-        try {
-            return VfsUtilCore.loadText(vf);
-        } catch (IOException e) {
-            return null;
-        }
+        return readDiskText(vf);
     }
 
     private static String relPathOf(VirtualFile vf, @Nullable String basePath) {
