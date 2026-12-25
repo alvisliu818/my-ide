@@ -225,6 +225,8 @@ public final class MyCompletionContributor extends CompletionContributor {
                 } else {
                     addTopItems(rs, project, originalFile, ctx);
                 }
+                LOG.info("[my-pycharm] [[ 补全触发 file=" + originalFile.getName() + " query=" + ctx.query
+                        + " member=" + ctx.memberMode + " relative=" + ctx.relative);
             } catch (Exception e) {
                 LOG.warn("[my-pycharm] 补全异常: " + e);
             }
