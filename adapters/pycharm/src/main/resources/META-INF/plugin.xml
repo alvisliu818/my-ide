@@ -32,8 +32,13 @@
              administrativeAreaName=".git"/>
 
         <completion.contributor id="myPycharmCompletion"
+                                language="any"
                                 implementationClass="local.autoclaw.mypycharm.completion.MyCompletionContributor"
                                 order="first"/>
+        <completion.confidence language="any"
+                               id="myPycharmCompletionConfidence"
+                               implementationClass="local.autoclaw.mypycharm.completion.MyCompletionConfidence"
+                               order="first"/>
         <typedHandler implementation="local.autoclaw.mypycharm.completion.MyTypedHandler"/>
         <completion.contributor id="myPycharmTocCompletion"
                                 language="any"
