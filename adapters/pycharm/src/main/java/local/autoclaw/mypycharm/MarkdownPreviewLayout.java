@@ -54,16 +54,16 @@ public final class MarkdownPreviewLayout {
         if (editor == null) {
             return false;
         }
-        applyToEditor(editor);
+        applyToEditor(editor, MySettings.MARKDOWN_LAYOUT_PREVIEW_TOP);
         return true;
     }
 
-    /** 打开 Markdown 文件后，按设置自动调整一次。 */
+    /** 打开 Markdown 文件后，按设置自动调整一次（仅编辑器 / 预览在上编辑在下 / 不处理）。 */
     public static void scheduleAutoApply(@NotNull Project project, @Nullable VirtualFile file) {
         if (!isMarkdown(file)) {
             return;
         }
-        if (!MySettings.getInstance(project).getState().markdownPreviewTopOnOpen) {
+        if (MySettings.MARKDOWN_LAYOUT_NONE.equals(MySettings.getInstance(project).getMarkdownOpenLayout())) {
             return;
         }
         ApplicationManager.getApplication().invokeLater(() -> attemptAutoApply(project, file, 0));
@@ -77,13 +77,14 @@ public final class MarkdownPreviewLayout {
         if (project.isDisposed() || !file.isValid()) {
             return;
         }
-        if (!MySettings.getInstance(project).getState().markdownPreviewTopOnOpen) {
+        String layout = MySettings.getInstance(project).getMarkdownOpenLayout();
+        if (MySettings.MARKDOWN_LAYOUT_NONE.equals(layout)) {
             return;
         }
         TextEditorWithPreview editor = findSplitEditor(project, file);
         if (editor != null) {
             if (!Boolean.TRUE.equals(editor.getUserData(APPLIED))) {
-                applyToEditor(editor);
+                applyToEditor(editor, layout);
             }
             return;
         }
@@ -118,21 +119,32 @@ public final class MarkdownPreviewLayout {
         return null;
     }
 
-    /** 必须在 EDT 调用（否则会切回 EDT 异步执行）。 */
-    public static void applyToEditor(@NotNull TextEditorWithPreview editor) {
+    /** 必须在 EDT 调用（否则会切回 EDT 异步执行）。layout 取 MySettings.MARKDOWN_LAYOUT_* 之一。 */
+    public static void applyToEditor(@NotNull TextEditorWithPreview editor, @NotNull String layout) {
+        String mode = MySettings.normalizeMarkdownLayout(layout);
         if (ApplicationManager.getApplication().isDispatchThread()) {
-            applyOnEdt(editor);
+            applyOnEdt(editor, mode);
         } else {
-            ApplicationManager.getApplication().invokeLater(() -> applyOnEdt(editor));
+            ApplicationManager.getApplication().invokeLater(() -> applyOnEdt(editor, mode));
         }
     }
 
-    private static void applyOnEdt(@NotNull TextEditorWithPreview editor) {
+    private static void applyOnEdt(@NotNull TextEditorWithPreview editor, String layout) {
         if (!ApplicationManager.getApplication().isDispatchThread()) {
-            ApplicationManager.getApplication().invokeLater(() -> applyOnEdt(editor));
+            ApplicationManager.getApplication().invokeLater(() -> applyOnEdt(editor, layout));
             return;
         }
         if (!editor.isValid()) {
+            return;
+        }
+        if (MySettings.MARKDOWN_LAYOUT_NONE.equals(layout)) {
+            return;
+        }
+        if (MySettings.MARKDOWN_LAYOUT_EDITOR_ONLY.equals(layout)) {
+            if (editor.getLayout() != TextEditorWithPreview.Layout.SHOW_EDITOR) {
+                editor.setLayout(TextEditorWithPreview.Layout.SHOW_EDITOR);
+            }
+            editor.putUserData(APPLIED, Boolean.TRUE);
             return;
         }
         if (editor.getLayout() != TextEditorWithPreview.Layout.SHOW_EDITOR_AND_PREVIEW) {

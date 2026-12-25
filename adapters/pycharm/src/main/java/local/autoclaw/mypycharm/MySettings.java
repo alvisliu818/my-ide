@@ -5,6 +5,7 @@ import com.intellij.openapi.components.Service;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
 import com.intellij.openapi.project.Project;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +20,23 @@ import java.util.List;
 @Service(Service.Level.PROJECT)
 @State(name = "MyPycharmSettings", storages = @Storage("MyPycharmSettings.xml"))
 public final class MySettings implements PersistentStateComponent<MySettings.State> {
+
+    /** Markdown 打开后的自动布局：仅编辑器。 */
+    public static final String MARKDOWN_LAYOUT_EDITOR_ONLY = "editorOnly";
+    /** Markdown 打开后的自动布局：上下分栏，预览在上、编辑在下。 */
+    public static final String MARKDOWN_LAYOUT_PREVIEW_TOP = "previewTop";
+    /** Markdown 打开后的自动布局：不处理，保持 PyCharm 自带行为。 */
+    public static final String MARKDOWN_LAYOUT_NONE = "none";
+
+    public static String normalizeMarkdownLayout(@Nullable String value) {
+        if (MARKDOWN_LAYOUT_PREVIEW_TOP.equals(value)) {
+            return MARKDOWN_LAYOUT_PREVIEW_TOP;
+        }
+        if (MARKDOWN_LAYOUT_NONE.equals(value)) {
+            return MARKDOWN_LAYOUT_NONE;
+        }
+        return MARKDOWN_LAYOUT_EDITOR_ONLY;
+    }
 
     public static final class BindingDef {
         public String workTree;
@@ -62,13 +80,23 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
     public static final class State {
         public boolean autoDiscover = true;
         public boolean openMdInSplitDown = true;
-        public boolean markdownPreviewTopOnOpen = true;
+        /** 打开 Markdown 文件时自动应用的布局，取值为 MARKDOWN_LAYOUT_* 之一；null 表示尚未配置（按默认仅编辑器，并兼容旧布尔设置迁移）。 */
+        @Nullable
+        public String markdownOpenLayout;
+        /** 旧版设置：true=自动上下分栏，false=不处理；仅用于迁移旧配置。 */
+        @Nullable
+        public Boolean markdownPreviewTopOnOpen;
         public boolean sameNameFileCopyContent = false;
         public List<BindingDef> bindings = new ArrayList<>();
         public List<CustomFileRule> customFileRules = new ArrayList<>();
     }
 
     private final State state = new State();
+
+    /** 当前生效的 Markdown 打开布局（已归一化）。 */
+    public String getMarkdownOpenLayout() {
+        return normalizeMarkdownLayout(state.markdownOpenLayout);
+    }
 
     @Override
     public State getState() {
@@ -79,7 +107,17 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
     public void loadState(State s) {
         state.autoDiscover = s.autoDiscover;
         state.openMdInSplitDown = s.openMdInSplitDown;
-        state.markdownPreviewTopOnOpen = s.markdownPreviewTopOnOpen;
+        String layout = s.markdownOpenLayout;
+        if (layout == null || layout.isEmpty()) {
+            // 旧配置只有 markdownPreviewTopOnOpen；按旧值迁移，未配置过则用默认的仅编辑器
+            if (s.markdownPreviewTopOnOpen != null) {
+                layout = s.markdownPreviewTopOnOpen ? MARKDOWN_LAYOUT_PREVIEW_TOP : MARKDOWN_LAYOUT_NONE;
+            } else {
+                layout = MARKDOWN_LAYOUT_EDITOR_ONLY;
+            }
+        }
+        state.markdownOpenLayout = normalizeMarkdownLayout(layout);
+        state.markdownPreviewTopOnOpen = null;
         state.sameNameFileCopyContent = s.sameNameFileCopyContent;
         state.bindings = s.bindings == null ? new ArrayList<>() : s.bindings;
         state.customFileRules = s.customFileRules == null ? new ArrayList<>() : new ArrayList<>(s.customFileRules);
