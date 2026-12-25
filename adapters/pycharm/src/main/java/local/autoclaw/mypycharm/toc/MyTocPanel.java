@@ -2,8 +2,6 @@ package local.autoclaw.mypycharm.toc;
 
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.Disposable;
-import com.intellij.openapi.actionSystem.ActionManager;
-import com.intellij.openapi.actionSystem.ActionToolbar;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
@@ -202,14 +200,7 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
             }
         });
 
-        // 工具栏只放定位按钮；刷新、缩进/取消缩进等编辑入口在树右键菜单里（Tab/Shift+Tab 快捷键直接操作）
-        DefaultActionGroup toolbarGroup = new DefaultActionGroup();
-        toolbarGroup.add(new LocateAction());
-        ActionToolbar toolbar = ActionManager.getInstance()
-                .createActionToolbar("MyPycharmTocToolbar", toolbarGroup, true);
-        toolbar.setTargetComponent(tree);
-        setToolbar(toolbar.getComponent());
-
+        // 定位按钮由工具窗放到标题栏（上面一栏）；刷新、缩进/取消缩进等编辑入口在树右键菜单里（Tab/Shift+Tab 快捷键直接操作）
         DefaultActionGroup popupGroup = new DefaultActionGroup();
         popupGroup.add(new IndentAction());
         popupGroup.add(new OutdentAction());
@@ -1034,6 +1025,11 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         public void actionPerformed(@NotNull AnActionEvent e) {
             renumberToc();
         }
+    }
+
+    /** 供工具窗放到标题栏的定位动作。 */
+    AnAction createLocateAction() {
+        return new LocateAction();
     }
 
     private final class LocateAction extends AnAction {
