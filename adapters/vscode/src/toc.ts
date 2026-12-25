@@ -741,15 +741,15 @@ function detectTocCompletion(
   position: vscode.Position,
 ): TocCompletionContext | undefined {
   const before = document.lineAt(position.line).text.slice(0, position.character);
-  let m = /\[[^\[\]\r\n]+\]\(\s*toc:([-0-9.]*)$/.exec(before);
+  let m = /(?<!!)\[[^\[\]\r\n]+\]\(toc:([-0-9.]*)$/.exec(before);
   if (m) {
     return { mode: 'link', partial: m[1], replaceStart: m.index + m[0].length - m[1].length };
   }
-  m = /\[toc:([-0-9.]*)$/.exec(before);
+  m = /(?<!!)\[toc:([-0-9.]*)$/.exec(before);
   if (m) {
     return { mode: 'jump', partial: m[1], replaceStart: m.index };
   }
-  m = /\(toc:([-0-9.]*)$/.exec(before);
+  m = /(?<!\]\()\(toc:([-0-9.]*)$/.exec(before);
   if (m) {
     return { mode: 'def', partial: m[1], replaceStart: m.index };
   }

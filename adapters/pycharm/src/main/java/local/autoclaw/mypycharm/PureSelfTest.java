@@ -745,6 +745,12 @@ public final class PureSelfTest {
         check(TocKt.locateTocNode(locRoots, "docs/none.md", 10) == null, "定位：无 TOC 文件返回空");
         System.out.println("OK TOC 定位当前行所属节点（含同位置重复项与首定义前回退）正确");
 
+        try {
+            local.autoclaw.mypycharm.toc.TocCompletionSelfTest.run();
+        } catch (Throwable t) {
+            fail("TOC 补全冒号触发测试失败: " + t.getMessage());
+        }
+
         if (failures > 0) {
             System.out.println(failures + " 项断言失败");
             System.exit(1);
