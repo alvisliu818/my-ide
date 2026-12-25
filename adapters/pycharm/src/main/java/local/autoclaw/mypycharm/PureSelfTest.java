@@ -394,14 +394,14 @@ public final class PureSelfTest {
         eq(blockIndent.getRoots()[0].getChildren().length, 2, "TOC 多选缩进后 A 下 2 个节点");
         eq(blockIndent.getRoots()[0].getChildren()[0].getTitle(), "B", "TOC 多选缩进 B 在前");
         eq(blockIndent.getRoots()[0].getChildren()[1].getTitle(), "C", "TOC 多选缩进 C 在后");
-        eq(blockIndent.getRoots()[1].getPath(), "2", "TOC 多选缩进后 D 变 2");
+        eq(blockIndent.getRoots()[1].getPath(), "4", "TOC 多选缩进后 D 保持 4（移出的空号保留）");
         eq(blockIndent.getRoots()[1].getTitle(), "D", "TOC 多选缩进后 D 标题");
         TocEditPlan blockOutdent = TocKt.editTocOutdent(blockIndent.getRoots(), arr("1.1", "1.2"));
         check(blockOutdent.getChanged(), "TOC 多选取消缩进应变化");
         eq(blockOutdent.getRoots().length, 4, "TOC 多选取消缩进恢复顶层 4 个");
         String blockIndentedText = applyTocEdits(blockText,
                 TocKt.computeTocTextEdits(blockText, blockIndent.getChanges()));
-        eq(blockIndentedText, "# (toc:1:A)\n# (toc:1.1:B)\n# (toc:1.2:C)\n# (toc:2:D)\n", "TOC 多选缩进文本改写结果");
+        eq(blockIndentedText, "# (toc:1:A)\n# (toc:1.1:B)\n# (toc:1.2:C)\n# (toc:4:D)\n", "TOC 多选缩进文本改写结果");
         eq(applyTocEdits(blockIndentedText,
                         TocKt.computeTocTextEdits(blockIndentedText, blockOutdent.getChanges())), blockText,
                 "TOC 缩进再取消缩进后文本恢复原序号");
@@ -547,13 +547,13 @@ public final class PureSelfTest {
         eq(mdPlan.getRoots().length, 1, "markdown 缩进后顶层 1 个");
         eq(mdPlan.getRoots()[0].getChildren()[0].getPath(), "1.1", "markdown 缩进后第二章变 1.1");
         eq(mdPlan.getRoots()[0].getChildren()[0].getTitle(), "第二章", "markdown 缩进后 1.1 标题");
-        eq(mdPlan.getRoots()[0].getChildren()[0].getChildren()[0].getPath(), "1.1.1",
-                "markdown 缩进后 2.3 变 1.1.1");
+        eq(mdPlan.getRoots()[0].getChildren()[0].getChildren()[0].getPath(), "1.1.3",
+                "markdown 缩进后 2.3 保持原末段 3（前缀变 1.1）");
         TocTextEdit[] mdEdits = TocKt.computeTocTextEditsForFile(tocMd, "docs/demo.md", mdPlan.getChanges());
         eq(mdEdits.length, 4, "markdown 改写三处定义 + 一处跳转链接共 4 处（旧语法不改写）");
         eq(applyTocEdits(tocMd, mdEdits),
                 "(toc:1:总览)\n"
-                        + "(toc:1.1.1:后置 校验 v2)\n"
+                        + "(toc:1.1.3:后置 校验 v2)\n"
                         + "(toc:1.1:第二章)\n"
                         + "<!-- toc[2.3][旧语法不再识别] -->\n"
                         + "行内示例 `(toc:2.3:行内代码里的定义)` 与 `[代码里的](toc:2.3)` 不算\n"
@@ -562,8 +562,8 @@ public final class PureSelfTest {
                         + "[围栏里的](toc:2.3)\n"
                         + "```\n"
                         + "![图片](toc:2.3)\n"
-                        + "[另一个](toc:1.1.1)\n"
-                        + "(toc:1.1.1:重复的定义)\n"
+                        + "[另一个](toc:1.1.3)\n"
+                        + "(toc:1.1.3:重复的定义)\n"
                         + "<!-- (toc:2.3:注释里的定义) [注释里的](toc:2.3) -->\n"
                         + "[总览](toc:1)\n"
                         + "(toc:3:   ) (toc:-:非法序号)\n",
@@ -572,7 +572,7 @@ public final class PureSelfTest {
         String onlyRefMd = "见 [见后置校验](toc:2.3)\n";
         TocTextEdit[] onlyRefEdits = TocKt.computeTocTextEditsForFile(onlyRefMd, "docs/ref.md", mdPlan.getChanges());
         eq(onlyRefEdits.length, 1, "只含跳转链接的文件也改写 1 处");
-        eq(applyTocEdits(onlyRefMd, onlyRefEdits), "见 [见后置校验](toc:1.1.1)\n",
+        eq(applyTocEdits(onlyRefMd, onlyRefEdits), "见 [见后置校验](toc:1.1.3)\n",
                 "只含跳转链接的文件自动改序号结果");
         System.out.println("OK Markdown 定义 (toc:2.3:节点名) 建树 + 跳转链接 [节点名](toc:2.3) 自动改序号正确");
 
@@ -624,6 +624,92 @@ public final class PureSelfTest {
         eq(signedShift.getRoots()[2].getPath(), "2", "正数 1 随下移变 2");
         eq(signedShift.getRoots()[2].getChildren()[0].getPath(), "2.-2", "正数节点下负数子序号同步改前缀");
         System.out.println("OK TOC 序号支持 0 与负数（解析/排序/规范化/链接改写/下移）正确");
+
+        // 12) 结构编辑保留各层起始号与原有空号；冲突时优先用空位，无空位才顺移后续同级；重新编号从 1 开始
+        String gapText = "(toc:0:A)\n"
+                + "(toc:2:B)\n"
+                + "(toc:2.0:B0)\n"
+                + "(toc:2.5:B5)\n"
+                + "(toc:5:C)\n";
+        TocNode[] gapRoots = TocKt.buildTocTree(TocKt.scanToc(gapText, "docs/gap.md"));
+        // 同层纯排序：沿用原编号集合 [0,2,5]，空号 1,3,4 保留
+        TocEditPlan gapReorder = TocKt.editTocMoveBefore(gapRoots, arr("5"), "0");
+        check(gapReorder.getChanged(), "TOC 空号树同层排序应变化");
+        eq(gapReorder.getRoots()[0].getTitle(), "C", "空号树排序后 C 在前");
+        eq(gapReorder.getRoots()[0].getPath(), "0", "空号树排序沿用首槽位 0");
+        eq(gapReorder.getRoots()[1].getTitle(), "A", "空号树排序后 A 居中");
+        eq(gapReorder.getRoots()[1].getPath(), "2", "空号树排序沿用槽位 2（空号 1 保留）");
+        eq(gapReorder.getRoots()[2].getTitle(), "B", "空号树排序后 B 在后");
+        eq(gapReorder.getRoots()[2].getPath(), "5", "空号树排序沿用槽位 5（空号 3/4 保留）");
+        eq(gapReorder.getRoots()[2].getChildren()[0].getPath(), "5.0", "排序只改父级前缀，子末段 0 不变");
+        eq(gapReorder.getRoots()[2].getChildren()[1].getPath(), "5.5", "排序只改父级前缀，子末段 5 不变");
+        eq(applyTocEdits(gapText, TocKt.computeTocTextEditsForFile(gapText, "docs/gap.md", gapReorder.getChanges())),
+                "(toc:2:A)\n(toc:5:B)\n(toc:5.0:B0)\n(toc:5.5:B5)\n(toc:0:C)\n",
+                "空号树同层排序文本改写结果");
+        // 取消缩进插入到同级中间：优先用空位 3，原 0/2/5 与空号 1/4 保留
+        TocEditPlan gapOutdent = TocKt.editTocOutdent(gapRoots, arr("2.5"));
+        check(gapOutdent.getChanged(), "TOC 空号树取消缩进应变化");
+        eq(gapOutdent.getRoots().length, 4, "空号树取消缩进后顶层 4 个");
+        eq(gapOutdent.getRoots()[2].getTitle(), "B5", "取消缩进的 B5 排在父节点后");
+        eq(gapOutdent.getRoots()[2].getPath(), "3", "插入到 2 与 5 之间优先使用空位 3");
+        eq(gapOutdent.getRoots()[3].getPath(), "5", "后面的 C 保持 5 不被压缩");
+        eq(gapOutdent.getRoots()[1].getChildren().length, 1, "B 移出 B5 后只剩 B0");
+        eq(gapOutdent.getRoots()[1].getChildren()[0].getPath(), "2.0", "留下的 B0 保持 2.0");
+        // 前插：保持该层起始号 0，原成员整体顺移并保持彼此间距（0→1、3→4、5→6）
+        String frontText = "(toc:0:A)\n"
+                + "(toc:3:B)\n"
+                + "(toc:5:C)\n"
+                + "(toc:5.7:X)\n";
+        TocNode[] frontRoots = TocKt.buildTocTree(TocKt.scanToc(frontText, "docs/front.md"));
+        TocEditPlan frontPlan = TocKt.editTocMoveBefore(frontRoots, arr("5.7"), "0");
+        check(frontPlan.getChanged(), "TOC 前插应变化");
+        eq(frontPlan.getRoots()[0].getTitle(), "X", "前插节点在最前");
+        eq(frontPlan.getRoots()[0].getPath(), "0", "前插后该层仍从起始号 0 开始");
+        eq(frontPlan.getRoots()[1].getPath(), "1", "原首节点 0 顺移为 1");
+        eq(frontPlan.getRoots()[2].getPath(), "4", "原 3 顺移为 4（间距 3 保留）");
+        eq(frontPlan.getRoots()[3].getPath(), "6", "原 5 顺移为 6（间距 2 保留）");
+        eq(applyTocEdits(frontText, TocKt.computeTocTextEditsForFile(frontText, "docs/front.md", frontPlan.getChanges())),
+                "(toc:1:A)\n(toc:4:B)\n(toc:6:C)\n(toc:0:X)\n",
+                "前插顺移文本改写结果");
+        // 中间无空号：顺移后面同级节点腾位，保留原有间距
+        String tightText = "(toc:0:A)\n"
+                + "(toc:4:B)\n"
+                + "(toc:4.9:X)\n"
+                + "(toc:5:C)\n"
+                + "(toc:7:D)\n";
+        TocNode[] tightRoots = TocKt.buildTocTree(TocKt.scanToc(tightText, "docs/tight.md"));
+        TocEditPlan tightPlan = TocKt.editTocMoveBefore(tightRoots, arr("4.9"), "5");
+        eq(tightPlan.getRoots().length, 5, "无空位中间插入后顶层 5 个");
+        eq(applyTocEdits(tightText, TocKt.computeTocTextEditsForFile(tightText, "docs/tight.md", tightPlan.getChanges())),
+                "(toc:0:A)\n(toc:4:B)\n(toc:5:X)\n(toc:6:C)\n(toc:8:D)\n",
+                "无空位中间插入顺移后续同级并保持间距 2");
+        // 右键「重新编号」：全树从 1 开始逐层连续编号
+        String renumberText = "(toc:-1:前导)\n"
+                + "(toc:0:起始)\n"
+                + "(toc:0.-2:子前置)\n"
+                + "(toc:3.2:子缺父)\n"
+                + "[前导](toc:-1)\n";
+        TocNode[] renumberRoots = TocKt.buildTocTree(TocKt.scanToc(renumberText, "docs/renumber.md"));
+        TocEditPlan renumberPlan = TocKt.renumberTocFromOne(renumberRoots);
+        check(renumberPlan.getChanged(), "TOC 重新编号应变化");
+        eq(renumberPlan.getRoots().length, 3, "重新编号后顶层 3 个（含占位父节点）");
+        eq(renumberPlan.getRoots()[0].getPath(), "1", "重新编号顶层从 1 开始");
+        eq(renumberPlan.getRoots()[0].getTitle(), "前导", "重新编号保留顺序与标题");
+        eq(renumberPlan.getRoots()[1].getPath(), "2", "重新编号第二层根 2");
+        eq(renumberPlan.getRoots()[1].getChildren()[0].getPath(), "2.1", "重新编号子层从 1 开始（负数 -2→1）");
+        eq(renumberPlan.getRoots()[2].getPath(), "3", "重新编号占位根 3");
+        eq(renumberPlan.getRoots()[2].getChildren()[0].getPath(), "3.1", "重新编号占位下子节点 2→1");
+        TocTextEdit[] renumberEdits = TocKt.computeTocTextEditsForFile(
+                renumberText, "docs/renumber.md", renumberPlan.getChanges());
+        eq(renumberEdits.length, 5, "重新编号改写 4 处定义 + 1 处跳转链接");
+        eq(applyTocEdits(renumberText, renumberEdits),
+                "(toc:1:前导)\n(toc:2:起始)\n(toc:2.1:子前置)\n(toc:3.1:子缺父)\n[前导](toc:1)\n",
+                "重新编号文本改写结果");
+        TocEditPlan renumberAgain = TocKt.renumberTocFromOne(renumberPlan.getRoots());
+        check(!renumberAgain.getChanged(), "已是 1 开始的连续编号时不再改写");
+        check(renumberAgain.getMessage() != null && !renumberAgain.getMessage().isEmpty(),
+                "已连续编号应给出提示");
+        System.out.println("OK TOC 结构编辑保留起始号/空号 + 冲突顺移 + 从 1 重新编号正确");
 
         if (failures > 0) {
             System.out.println(failures + " 项断言失败");

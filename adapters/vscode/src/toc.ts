@@ -13,6 +13,7 @@ import {
   editTocMoveToRoot,
   editTocOutdent,
   editTocShiftDown,
+  renumberTocFromOne,
   scanToc,
   scanTocDefinitionSpans,
 } from './pure';
@@ -388,6 +389,15 @@ export class TocProvider
       return;
     }
     const plan = kind === 'indent' ? editTocIndent(roots, selected) : editTocOutdent(roots, selected);
+    await this.applyPlan(plan, selected);
+  }
+
+  /** 右键「重新编号（从 1 开始）」：整棵树按当前顺序逐层连续重编号，不保留空号与负数。 */
+  async renumber(arg?: unknown, selectedArg?: unknown): Promise<void> {
+    await this.ready();
+    const roots = this.treeRoots ?? [];
+    const selected = this.resolveSelectedPaths(arg, selectedArg);
+    const plan = renumberTocFromOne(roots);
     await this.applyPlan(plan, selected);
   }
 
