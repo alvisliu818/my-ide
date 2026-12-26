@@ -90,7 +90,7 @@ $env:GRADLE_USER_HOME = 'E:\HOME\Runtime\gradle-myide'
   同名文件系列命名/序号/模板、补全上下文、提交图解析、TOC 标记解析与大纲树组装（数字排序/缺父节点占位/位置重复）。
 - **同项目分栏已用独立测试项目实测通过**（隔离 config/plugins 的 PyCharm 2026.3 实例跑在专用虚拟桌面，测试项目含 `mod-a` / `mod-b` 两个模块；左栏开 `a1.py`、右栏开 `b1.py` 后，在右栏打开 `a2.py` 自动移到左栏成 `[a1.py,a2.py]`，再在左栏打开 `b2.py` 自动移到右栏成 `[b1.py,b2.py]`，idea.log 出现对应 `[分栏]` 日志，断言 `RESULT=PASS`）。
 - **git diff 标签页同项目分栏已用独立测试项目实测通过**（同样隔离实例 + 隐藏虚拟桌面，驱动打开真实 `EditorTabDiffPreview$TabPreviewDiffVirtualFile`：左栏 `mod-a` 的 `a1.py`、右栏 `mod-b` 的 `b1.py` 时，左栏打开 `mod-b/b1.py` 差异标签页自动移到右栏、右栏打开 `mod-a/a1.py` 差异标签页自动移到左栏、左栏打开已删除文件 `mod-b/deleted.py` 差异标签页按删除前路径移到右栏、同模块 `a1.py` 差异标签页留在左栏；移动后 `isValid`/预览打开/编辑器数量均断言通过，`RESULT=PASS`）。
-- **冒号触发补全已用独立测试项目实测通过**（隔离实例 + 隐藏虚拟桌面，驱动真实输入冒号：Markdown 正文与 Python 注释里的普通冒号都不弹出补全；`(toc:` 的冒号弹出 TOC 定义候选 `(toc:1:首页)`；`[[mod/a.py:` 的冒号弹出成员候选 `mod/a.py:foo` 等，断言 `RESULT=PASS`）。
+- **冒号/中括号触发补全已用独立测试项目实测通过**（隔离实例 + 隐藏虚拟桌面，驱动真实输入：Markdown 正文与 Python 注释里的普通冒号、普通 `[` 都不弹出补全；`(toc:` 的冒号弹出 TOC 定义候选 `(toc:1:首页)`；`[[mod/a.py:` 的冒号弹出成员候选 `mod/a.py:foo` 等；`[[` 仍正常弹出路径补全，断言 `RESULT=PASS`）。
 - **未逐项点验**（编译期已对 2026.3 真实 API 签名校验，但无 GUI 交互验证）：提交面板点击提交、补全弹出交互、图表双击差异、远程管理弹窗链、「下方分栏打开」的交互效果（`EditorWindow.split(JSplitPane.VERTICAL_SPLIT, ...)` 已按 2026.3 源码语义接入，分栏代码随 0.2.1 实机加载验证无异常）、「新建同名其他文件」弹框的光标落在点号后（`DialogWrapper` + `JBTextField.setCaretPosition`，纯逻辑的默认输入与序号生成已有冒烟断言覆盖）、「生成同名数据文件」右键菜单的创建/打开流程、设置页规则表格编辑与动态子菜单的实时刷新（文件名/序号/模板已有冒烟断言覆盖，`DefaultActionGroup.getChildren()` 按平台语义每次弹出重算）、TOC 工具窗的多选/拖拽/快捷键交互（core 的缩进/取消缩进/拖拽重排/环形改序号/重复与单行多标记文本改写已有两端冒烟断言覆盖）。如遇问题看 idea.log 里 `[my-pycharm]` 前缀日志。
 
 ## 与 VS Code 适配层的对照
