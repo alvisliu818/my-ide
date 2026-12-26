@@ -551,6 +551,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
   reg('myVscode.tocIndent', (arg, selected) => toc.editSelected('indent', arg, selected).catch(errBox));
   reg('myVscode.tocOutdent', (arg, selected) => toc.editSelected('outdent', arg, selected).catch(errBox));
   reg('myVscode.tocShiftDown', (arg, selected) => toc.shiftDown(arg, selected).catch(errBox));
+  reg('myVscode.tocSetNumber', (arg, selected) => toc.setNumber(arg, selected).catch(errBox));
   reg('myVscode.tocRenumber', (arg, selected) => toc.renumber(arg, selected).catch(errBox));
   reg('myVscode.tocLocateCursor', () => toc.locateAtCursor().catch(errBox));
   reg('myVscode.tocLocateVisible', () => toc.locateAtVisible().catch(errBox));

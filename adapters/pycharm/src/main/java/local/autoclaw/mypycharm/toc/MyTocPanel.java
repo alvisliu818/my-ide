@@ -205,6 +205,7 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         popupGroup.add(new IndentAction());
         popupGroup.add(new OutdentAction());
         popupGroup.add(new ShiftDownAction());
+        popupGroup.add(new SetNumberAction());
         popupGroup.add(new RenumberAction());
         popupGroup.addSeparator();
         popupGroup.add(new RefreshAction());
@@ -687,6 +688,43 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         applyPlan(plan, List.of(target));
     }
 
+    /** 右键「改序号…」：输入新的同级序号（支持 0 和负数），只改该节点末段，后代前缀与跳转链接同步改写。 */
+    private void setNumberSelected() {
+        if (project.isDisposed()) {
+            return;
+        }
+        List<String> selected = selectedPaths();
+        if (selected.size() != 1) {
+            MyUi.info(project, "My Pycharm：请选择一个要改序号的 TOC 节点");
+            return;
+        }
+        String target = selected.get(0);
+        int dot = target.lastIndexOf('.');
+        String currentNumber = dot >= 0 ? target.substring(dot + 1) : target;
+        String input = Messages.showInputDialog(project,
+                "输入新的同级序号（支持 0 和负数，也可填完整位置号；子节点前缀和所有跳转链接会同步改写）：",
+                "修改节点序号", Messages.getQuestionIcon(), currentNumber, null);
+        if (input == null) {
+            return;
+        }
+        String trimmed = input.trim();
+        if (dot >= 0) {
+            String parentPrefix = target.substring(0, dot + 1);
+            if (trimmed.startsWith(parentPrefix)) {
+                trimmed = trimmed.substring(parentPrefix.length());
+            }
+        }
+        int newNumber;
+        try {
+            newNumber = Integer.parseInt(trimmed);
+        } catch (NumberFormatException ex) {
+            MyUi.info(project, "My Pycharm：请输入整数（支持 0 和负数）");
+            return;
+        }
+        TocEditPlan plan = TocKt.editTocSetNumber(currentRoots, target, newNumber);
+        applyPlan(plan, List.of(target));
+    }
+
     /** 右键「重新编号（从 1 开始）」：整棵树按当前顺序逐层连续重编号。 */
     private void renumberToc() {
         if (project.isDisposed()) {
@@ -1003,6 +1041,22 @@ public final class MyTocPanel extends SimpleToolWindowPanel implements Disposabl
         @Override
         public void actionPerformed(@NotNull AnActionEvent e) {
             shiftDownSelected();
+        }
+    }
+
+    private final class SetNumberAction extends EditSelectedAction {
+        SetNumberAction() {
+            super("改序号…", "修改选中节点的同级序号（支持 0 和负数），子节点前缀和跳转链接同步改写");
+        }
+
+        @Override
+        public void update(@NotNull AnActionEvent e) {
+            e.getPresentation().setEnabled(!project.isDisposed() && selectedPaths().size() == 1);
+        }
+
+        @Override
+        public void actionPerformed(@NotNull AnActionEvent e) {
+            setNumberSelected();
         }
     }
 

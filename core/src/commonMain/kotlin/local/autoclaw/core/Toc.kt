@@ -1160,6 +1160,79 @@ fun renumberTocFromOne(roots: Array<TocNode>): TocEditPlan {
     return TocEditPlan(true, "", newRoots, changes.toTypedArray())
 }
 
+/**
+ * 右键「改序号」：只修改节点所在层级的末段序号（支持 0 与负数），同层其它节点保持原序号与空号；
+ * 该节点的后代前缀和所有定义/跳转链接同步改写。目标序号已被同级节点占用时拒绝修改，保持编号唯一。
+ */
+@JsExport
+fun editTocSetNumber(roots: Array<TocNode>, targetPath: String, newNumber: Int): TocEditPlan {
+    val targetSegs = parseTocPath(targetPath)
+        ?: return TocEditPlan(false, "找不到要改序号的节点", roots, emptyArray())
+    var target: TocNode? = null
+    fun findTarget(list: Array<TocNode>) {
+        for (n in list) {
+            if (n.path == targetPath) {
+                target = n
+                return
+            }
+            findTarget(n.children)
+            if (target != null) {
+                return
+            }
+        }
+    }
+    findTarget(roots)
+    if (target == null) {
+        return TocEditPlan(false, "找不到要改序号的节点", roots, emptyArray())
+    }
+    val oldNumber = targetSegs.last()
+    if (oldNumber == newNumber) {
+        return TocEditPlan(false, "序号没有变化", roots, emptyArray())
+    }
+    val parentPath = parentPathOf(targetSegs)
+    val siblings: Array<TocNode> = if (parentPath.isEmpty()) {
+        roots
+    } else {
+        var parent: TocNode? = null
+        fun findParent(list: Array<TocNode>) {
+            for (n in list) {
+                if (n.path == parentPath) {
+                    parent = n
+                    return
+                }
+                findParent(n.children)
+                if (parent != null) {
+                    return
+                }
+            }
+        }
+        findParent(roots)
+        parent?.children ?: return TocEditPlan(false, "找不到父级节点", roots, emptyArray())
+    }
+    val occupied = siblings.firstOrNull { it.path != targetPath && oldLastSegment(it.path) == newNumber }
+    if (occupied != null) {
+        return TocEditPlan(false, "序号 $newNumber 已被同级节点「${occupied.title}」占用", roots, emptyArray())
+    }
+    val newPrefix = if (parentPath.isEmpty()) newNumber.toString() else "$parentPath.$newNumber"
+    val changes = ArrayList<TocPathChange>()
+    fun rebuild(n: TocNode): TocNode {
+        val np = when {
+            n.path == targetPath -> newPrefix
+            n.path.startsWith("$targetPath.") -> newPrefix + n.path.substring(targetPath.length)
+            else -> n.path
+        }
+        changes.add(TocPathChange(n.path, np))
+        return n.copy(path = np, children = n.children.map { rebuild(it) }.toTypedArray())
+    }
+    val remapped = roots.map { rebuild(it) }.toTypedArray()
+    fun sortForest(list: Array<TocNode>): Array<TocNode> =
+        list.sortedWith(Comparator { a, b ->
+            compareTocSegments(parseTocPath(a.path) ?: IntArray(0), parseTocPath(b.path) ?: IntArray(0))
+        }).map { it.copy(children = sortForest(it.children)) }.toTypedArray()
+    // 改号后按新数字大小重排同级（与原树重扫后的顺序一致），选中项由 changes 映射到新路径
+    return TocEditPlan(true, "", sortForest(remapped), changes.toTypedArray())
+}
+
 /** 定位结果：当前行所属的 TOC 树节点；occurrenceIndex = 0 表示节点主定义，>0 表示该节点的「同位置」重复定义。 */
 @JsExport
 data class TocLocateResult(

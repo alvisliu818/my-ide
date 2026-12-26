@@ -713,6 +713,56 @@ public final class PureSelfTest {
                 "已连续编号应给出提示");
         System.out.println("OK TOC 结构编辑保留起始号/空号 + 冲突顺移 + 从 1 重新编号正确");
 
+        // 12.1) 右键「改序号…」：只改当前层末段，同步后代前缀与跳转链接；冲突拒绝；支持 0/负数/占位
+        String setNumberText = "(toc:1:A)\n"
+                + "(toc:1.1:A1)\n"
+                + "(toc:2:B)\n"
+                + "(toc:2.-1:B前)\n"
+                + "(toc:5:C)\n"
+                + "[B](toc:2)\n"
+                + "[B前](toc:2.-1)\n"
+                + "[A1](toc:1.1)\n";
+        TocNode[] setNumberRoots = TocKt.buildTocTree(TocKt.scanToc(setNumberText, "docs/setnumber.md"));
+        TocEditPlan setB = TocKt.editTocSetNumber(setNumberRoots, "2", 4);
+        check(setB.getChanged(), "TOC 改序号应变化");
+        eq(setB.getRoots().length, 3, "改序号后顶层仍 3 个");
+        eq(setB.getRoots()[0].getPath(), "1", "改序号后 A 仍为 1");
+        eq(setB.getRoots()[1].getPath(), "4", "改序号后 B 变为 4");
+        eq(setB.getRoots()[1].getTitle(), "B", "改序号后 B 顺序位置随数字移动");
+        eq(setB.getRoots()[1].getChildren()[0].getPath(), "4.-1", "改序号后子节点前缀同步 4.-1");
+        eq(setB.getRoots()[2].getPath(), "5", "改序号后 C 保持 5 空号保留");
+        eq(applyTocEdits(setNumberText, TocKt.computeTocTextEditsForFile(setNumberText, "docs/setnumber.md", setB.getChanges())),
+                "(toc:1:A)\n(toc:1.1:A1)\n(toc:4:B)\n(toc:4.-1:B前)\n(toc:5:C)\n[B](toc:4)\n[B前](toc:4.-1)\n[A1](toc:1.1)\n",
+                "改序号文本改写结果（定义/子节点/链接同步，未变节点不动）");
+        TocEditPlan setA1 = TocKt.editTocSetNumber(setNumberRoots, "1.1", -3);
+        check(setA1.getChanged(), "TOC 子节点改负数序号应变化");
+        eq(setA1.getRoots()[0].getChildren()[0].getPath(), "1.-3", "子节点改序号为 1.-3");
+        eq(applyTocEdits(setNumberText, TocKt.computeTocTextEditsForFile(setNumberText, "docs/setnumber.md", setA1.getChanges())),
+                "(toc:1:A)\n(toc:1.-3:A1)\n(toc:2:B)\n(toc:2.-1:B前)\n(toc:5:C)\n[B](toc:2)\n[B前](toc:2.-1)\n[A1](toc:1.-3)\n",
+                "子节点改负数序号文本改写结果");
+        TocEditPlan setC = TocKt.editTocSetNumber(setNumberRoots, "5", 0);
+        eq(setC.getRoots()[0].getPath(), "0", "改序号为 0 后排到最前");
+        eq(setC.getRoots()[0].getTitle(), "C", "改序号为 0 的节点是 C");
+        eq(setC.getRoots()[2].getPath(), "2", "其余同级保持原序号");
+        TocEditPlan setConflict = TocKt.editTocSetNumber(setNumberRoots, "2", 1);
+        check(!setConflict.getChanged(), "改序号与同级冲突应拒绝");
+        check(setConflict.getMessage().contains("占用"), "冲突提示应说明序号被占用");
+        eq(setConflict.getChanges().length, 0, "冲突拒绝时不应产生改写");
+        TocEditPlan setSame = TocKt.editTocSetNumber(setNumberRoots, "2", 2);
+        check(!setSame.getChanged(), "改成原序号不产生变化");
+        check(setSame.getMessage().contains("没有变化"), "改成原序号应给出提示");
+        TocEditPlan setMissing = TocKt.editTocSetNumber(setNumberRoots, "9", 1);
+        check(!setMissing.getChanged(), "目标不存在时不产生变化");
+        String phSetText = "(toc:3.2:子缺父)\n";
+        TocNode[] phSetRoots = TocKt.buildTocTree(TocKt.scanToc(phSetText, "docs/phset.md"));
+        TocEditPlan phSet = TocKt.editTocSetNumber(phSetRoots, "3", 7);
+        check(phSet.getChanged(), "占位节点也可改序号");
+        eq(phSet.getRoots()[0].getPath(), "7", "占位节点改序号后为 7");
+        eq(phSet.getRoots()[0].getChildren()[0].getPath(), "7.2", "占位节点子定义前缀同步 7.2");
+        eq(applyTocEdits(phSetText, TocKt.computeTocTextEditsForFile(phSetText, "docs/phset.md", phSet.getChanges())),
+                "(toc:7.2:子缺父)\n", "占位节点改序号只改写子定义");
+        System.out.println("OK TOC 节点右键改序号（只改末段、同步后代/链接、支持 0/负数/占位、冲突拒绝）正确");
+
         // 13) 定位：当前光标/可视行所属节点（含同位置重复定义、首个定义之前回退）
         String locA = "# 头部正文\n(toc:1:第一章)\n正文\n(toc:1.1:小节)\n正文\n(toc:2:第二章)\n";
         String locB = "(toc:1.1:重复小节)\n";

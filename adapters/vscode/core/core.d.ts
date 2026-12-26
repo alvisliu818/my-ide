@@ -211,6 +211,8 @@ export function editTocMoveInto(roots: TocNode[], selected: string[], targetPath
 export function editTocMoveToRoot(roots: TocNode[], selected: string[]): TocEditPlan;
 /** 节点往下移 gap 个序号并空出 gap 个空号，后面的同级节点及双方后代同步改序号。 */
 export function editTocShiftDown(roots: TocNode[], targetPath: string, gap: number): TocEditPlan;
+/** 只改目标节点所在层级的末段序号（支持 0 与负数），后代前缀与链接同步改写；同级冲突时拒绝。 */
+export function editTocSetNumber(roots: TocNode[], targetPath: string, newNumber: number): TocEditPlan;
 export function editTocDropOn(roots: TocNode[], selected: string[], targetPath: string): TocEditPlan;
 /** 整棵树从 1 开始按当前顺序逐层连续重新编号（不保留空号与负数）。 */
 export function renumberTocFromOne(roots: TocNode[]): TocEditPlan;

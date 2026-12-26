@@ -625,6 +625,50 @@ assert.equal(renumberAgain.changed, false);
 assert.ok(renumberAgain.message.length > 0);
 console.log('✓ TOC 结构编辑保留起始号/空号 + 冲突顺移 + 从 1 重新编号正确');
 
+// 12.1) 右键「改序号…」：只改当前层末段，同步后代前缀与跳转链接；冲突拒绝；支持 0/负数/占位
+const setNumberText =
+  '(toc:1:A)\n(toc:1.1:A1)\n(toc:2:B)\n(toc:2.-1:B前)\n(toc:5:C)\n[B](toc:2)\n[B前](toc:2.-1)\n[A1](toc:1.1)\n';
+const setNumberRoots = core.buildTocTree(core.scanToc(setNumberText, 'docs/setnumber.md'));
+const setB = core.editTocSetNumber(setNumberRoots, '2', 4);
+assert.equal(setB.changed, true);
+assert.deepEqual(setB.roots.map((n) => `${n.path}:${n.title}`), ['1:A', '4:B', '5:C']);
+assert.deepEqual(setB.roots[1].children.map((n) => n.path), ['4.-1']);
+assert.equal(
+  applyTocEdits(
+    setNumberText,
+    core.computeTocTextEditsForFile(setNumberText, 'docs/setnumber.md', setB.changes),
+  ),
+  '(toc:1:A)\n(toc:1.1:A1)\n(toc:4:B)\n(toc:4.-1:B前)\n(toc:5:C)\n[B](toc:4)\n[B前](toc:4.-1)\n[A1](toc:1.1)\n',
+);
+const setA1 = core.editTocSetNumber(setNumberRoots, '1.1', -3);
+assert.equal(setA1.changed, true);
+assert.deepEqual(setA1.roots[0].children.map((n) => n.path), ['1.-3']);
+assert.equal(
+  applyTocEdits(setNumberText, core.computeTocTextEditsForFile(setNumberText, 'docs/setnumber.md', setA1.changes)),
+  '(toc:1:A)\n(toc:1.-3:A1)\n(toc:2:B)\n(toc:2.-1:B前)\n(toc:5:C)\n[B](toc:2)\n[B前](toc:2.-1)\n[A1](toc:1.-3)\n',
+);
+const setC = core.editTocSetNumber(setNumberRoots, '5', 0);
+assert.deepEqual(setC.roots.map((n) => `${n.path}:${n.title}`), ['0:C', '1:A', '2:B']);
+const setConflict = core.editTocSetNumber(setNumberRoots, '2', 1);
+assert.equal(setConflict.changed, false);
+assert.ok(setConflict.message.includes('占用'));
+assert.equal(setConflict.changes.length, 0);
+const setSame = core.editTocSetNumber(setNumberRoots, '2', 2);
+assert.equal(setSame.changed, false);
+assert.ok(setSame.message.includes('没有变化'));
+assert.equal(core.editTocSetNumber(setNumberRoots, '9', 1).changed, false);
+const phSetText = '(toc:3.2:子缺父)\n';
+const phSetRoots = core.buildTocTree(core.scanToc(phSetText, 'docs/phset.md'));
+const phSet = core.editTocSetNumber(phSetRoots, '3', 7);
+assert.equal(phSet.changed, true);
+assert.equal(phSet.roots[0].path, '7');
+assert.equal(phSet.roots[0].children[0].path, '7.2');
+assert.equal(
+  applyTocEdits(phSetText, core.computeTocTextEditsForFile(phSetText, 'docs/phset.md', phSet.changes)),
+  '(toc:7.2:子缺父)\n',
+);
+console.log('✓ TOC 节点右键改序号（只改末段、同步后代/链接、支持 0/负数/占位、冲突拒绝）正确');
+
 // 13) 定位：当前光标/可视行所属节点（含同位置重复定义、首个定义之前回退）
 const locA = '# 头部正文\n(toc:1:第一章)\n正文\n(toc:1.1:小节)\n正文\n(toc:2:第二章)\n';
 const locB = '(toc:1.1:重复小节)\n';
