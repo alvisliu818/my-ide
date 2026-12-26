@@ -192,10 +192,7 @@ public final class MyCompletionContributor extends CompletionContributor {
 
     @Override
     public boolean invokeAutoPopup(@Nullable PsiElement position, char typeChar) {
-        if (position == null) {
-            return false;
-        }
-        if (typeChar != '[' && typeChar != '.' && typeChar != '/' && typeChar != '\\' && typeChar != ':') {
+        if (position == null || !CompletionAutoPopupRules.isAutoPopupTriggerChar(typeChar)) {
             return false;
         }
         return isSupportedFile(position.getContainingFile());

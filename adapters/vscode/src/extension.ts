@@ -14,7 +14,7 @@ import {
 } from './pure';
 import { registerPathCompletions } from './completion';
 import { GraphProvider, openCommit as graphOpenCommit } from './graph';
-import { TocCompletionProvider, TocDiagnostics, TocDocumentLinkProvider, TocProvider } from './toc';
+import { TocCompletionProvider, TocDiagnostics, TocDocumentLinkProvider, TocProvider, isTocColonTrigger } from './toc';
 import { installMarkdownPreviewTop, layoutMarkdownPreviewTop } from './markdown';
 import { registerWikiLinks } from './wikilink';
 
@@ -57,8 +57,44 @@ export function activate(ctx: vscode.ExtensionContext): void {
     vscode.languages.registerDocumentLinkProvider({ scheme: 'file' }, tocLinks),
   );
   const tocCompletion = new TocCompletionProvider(toc);
+  // 不注册 `:` 触发字符，避免普通冒号也拉起 VS Code 建议列表；只在命中 TOC 冒号上下文时主动 triggerSuggest
   ctx.subscriptions.push(
-    vscode.languages.registerCompletionItemProvider({ scheme: 'file' }, tocCompletion, ':'),
+    vscode.languages.registerCompletionItemProvider({ scheme: 'file' }, tocCompletion),
+  );
+  let tocSuggestTimer: NodeJS.Timeout | undefined;
+  ctx.subscriptions.push({
+    dispose: () => {
+      if (tocSuggestTimer) {
+        clearTimeout(tocSuggestTimer);
+        tocSuggestTimer = undefined;
+      }
+    },
+  });
+  ctx.subscriptions.push(
+    vscode.workspace.onDidChangeTextDocument((e) => {
+      if (e.contentChanges.length !== 1) {
+        return;
+      }
+      const change = e.contentChanges[0];
+      if (change.text !== ':') {
+        return;
+      }
+      const active = vscode.window.activeTextEditor;
+      if (!active || active.document !== e.document) {
+        return;
+      }
+      const pos = new vscode.Position(change.range.start.line, change.range.start.character + 1);
+      if (!isTocColonTrigger(e.document, pos)) {
+        return;
+      }
+      if (tocSuggestTimer) {
+        clearTimeout(tocSuggestTimer);
+      }
+      tocSuggestTimer = setTimeout(() => {
+        tocSuggestTimer = undefined;
+        void vscode.commands.executeCommand('editor.action.triggerSuggest');
+      }, 30);
+    }),
   );
   const tocDiagnostics = new TocDiagnostics(toc);
   ctx.subscriptions.push(tocDiagnostics);

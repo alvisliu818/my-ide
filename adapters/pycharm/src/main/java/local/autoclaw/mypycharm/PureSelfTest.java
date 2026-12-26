@@ -751,6 +751,14 @@ public final class PureSelfTest {
             fail("TOC 补全冒号触发测试失败: " + t.getMessage());
         }
 
+        check(!local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar(':'),
+                "普通冒号不应触发补全自动弹出");
+        check(local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar('['),
+                "`[` 应保留自动弹出触发");
+        check(local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar('.'), "`.` 应保留自动弹出触发");
+        check(local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar('/'), "`/` 应保留自动弹出触发");
+        check(local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar('\\'), "`\\` 应保留自动弹出触发");
+
         if (failures > 0) {
             System.out.println(failures + " 项断言失败");
             System.exit(1);
