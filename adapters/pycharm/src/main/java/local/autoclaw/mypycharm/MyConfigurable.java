@@ -23,6 +23,7 @@ public final class MyConfigurable implements Configurable {
 
     private final Project project;
     private JCheckBox autoDiscover;
+    private JCheckBox differentProjectSplit;
     private JCheckBox openMdInSplitDown;
     private JComboBox<String> markdownLayoutCombo;
     private JCheckBox sameNameFileCopyContent;
@@ -51,6 +52,9 @@ public final class MyConfigurable implements Configurable {
         MySettings st = MySettings.getInstance(project);
         autoDiscover = new JCheckBox("自动解析各根目录下 *-gl.sh 包装脚本中的 --git-dir / --work-tree", st.getState().autoDiscover);
         autoDiscover.addActionListener(l -> modified = true);
+        differentProjectSplit = new JCheckBox("不同项目文件在不同分栏打开", st.getState().differentProjectSplit);
+        differentProjectSplit.setToolTipText("开启后：同一模块的文件自动归到同一分栏，不同模块的文件自动在不同分栏打开（必要时新建分栏）；关闭后不自动调整分栏");
+        differentProjectSplit.addActionListener(l -> modified = true);
         openMdInSplitDown = new JCheckBox("新建同名 MD 文件后在下方分栏打开", st.getState().openMdInSplitDown);
         openMdInSplitDown.addActionListener(l -> modified = true);
         markdownLayoutCombo = new JComboBox<>(MARKDOWN_LAYOUT_LABELS);
@@ -155,10 +159,12 @@ public final class MyConfigurable implements Configurable {
         JPanel north = new JPanel();
         north.setLayout(new BoxLayout(north, BoxLayout.Y_AXIS));
         autoDiscover.setAlignmentX(Component.LEFT_ALIGNMENT);
+        differentProjectSplit.setAlignmentX(Component.LEFT_ALIGNMENT);
         openMdInSplitDown.setAlignmentX(Component.LEFT_ALIGNMENT);
         markdownLayoutRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         sameNameFileCopyContent.setAlignmentX(Component.LEFT_ALIGNMENT);
         north.add(autoDiscover);
+        north.add(differentProjectSplit);
         north.add(openMdInSplitDown);
         north.add(markdownLayoutRow);
         north.add(sameNameFileCopyContent);
@@ -176,6 +182,7 @@ public final class MyConfigurable implements Configurable {
     public void apply() {
         MySettings st = MySettings.getInstance(project);
         st.getState().autoDiscover = autoDiscover.isSelected();
+        st.getState().differentProjectSplit = differentProjectSplit.isSelected();
         st.getState().openMdInSplitDown = openMdInSplitDown.isSelected();
         st.getState().markdownOpenLayout = markdownLayoutValue(markdownLayoutCombo.getSelectedIndex());
         st.getState().markdownPreviewTopOnOpen = null;
@@ -221,6 +228,7 @@ public final class MyConfigurable implements Configurable {
     public void reset() {
         MySettings st = MySettings.getInstance(project);
         autoDiscover.setSelected(st.getState().autoDiscover);
+        differentProjectSplit.setSelected(st.getState().differentProjectSplit);
         openMdInSplitDown.setSelected(st.getState().openMdInSplitDown);
         markdownLayoutCombo.setSelectedIndex(markdownLayoutIndex(st.getMarkdownOpenLayout()));
         sameNameFileCopyContent.setSelected(st.getState().sameNameFileCopyContent);

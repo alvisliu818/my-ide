@@ -36,15 +36,17 @@ import com.intellij.platform.fileEditor.FileEntry;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.JSplitPane;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * 同一个项目（IntelliJ 模块）的文件在同一个分栏里打开：
- * 打开文件后如果当前分栏没有同模块文件，而其他分栏已有该模块文件，则把刚打开的文件移到那个分栏；
- * 找不到同模块分栏时保持默认行为（留在当前分栏）。
+ * 不同项目（IntelliJ 模块）的文件在不同分栏打开，同一模块的文件归到同一分栏：
+ * 打开文件后当前分栏已有同模块文件则保持不动；其他分栏已有该模块文件则移到那个分栏；
+ * 所有分栏都没有该模块且当前分栏有其它模块文件时，在当前分栏右侧新拆一栏打开。
+ * 受设置「不同项目文件在不同分栏打开」控制，关闭后不自动调整分栏。
  * git diff 等差异标签页是合成 VirtualFile（如 TabPreviewDiffVirtualFile），
  * 通过其底层 DiffRequestProducer / Change / DiffRequest 反查真实文件所属模块，再按同一规则分栏。
  */
@@ -62,6 +64,9 @@ final class SameProjectSplitListener implements FileEditorManagerListener {
 
     private static void regroup(@NotNull Project project, @NotNull VirtualFile file) {
         if (project.isDisposed() || !file.isValid()) {
+            return;
+        }
+        if (!MySettings.getInstance(project).getState().differentProjectSplit) {
             return;
         }
         FileEditorManager fem = FileEditorManager.getInstance(project);
@@ -107,9 +112,32 @@ final class SameProjectSplitListener implements FileEditorManagerListener {
         if (target == null) {
             target = fallback;
         }
-        if (target == null) {
+        if (target != null) {
+            moveToWindow(manager, source, target, file, module);
             return;
         }
+        // 所有分栏都没有这个项目：当前分栏混有其它项目文件时，新拆一栏打开
+        if (containsOtherModule(project, source, file, module)) {
+            openInNewSplit(source, file, module);
+        }
+    }
+
+    private static boolean containsOtherModule(@NotNull Project project, @NotNull EditorWindow window,
+                                               @NotNull VirtualFile file, @NotNull Module module) {
+        for (VirtualFile f : window.getFiles()) {
+            if (f.equals(file)) {
+                continue;
+            }
+            Module other = moduleOf(project, f);
+            if (other != null && !module.equals(other)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void moveToWindow(@NotNull FileEditorManagerImpl manager, @NotNull EditorWindow source,
+                                     @NotNull EditorWindow target, @NotNull VirtualFile file, @NotNull Module module) {
         try {
             EditorComposite composite = source.getComposite(file);
             FileEntry state = composite != null ? composite.currentStateAsFileEntry() : null;
@@ -123,6 +151,26 @@ final class SameProjectSplitListener implements FileEditorManagerListener {
             LOG.info("[my-pycharm] [分栏] " + file.getName() + " 已移到同项目分栏：" + module.getName());
         } catch (Exception e) {
             LOG.warn("[my-pycharm] [分栏] 移动文件失败: " + file.getPath(), e);
+        }
+    }
+
+    private static void openInNewSplit(@NotNull EditorWindow source, @NotNull VirtualFile file, @NotNull Module module) {
+        try {
+            file.putUserData(FileEditorManagerKeys.CLOSING_TO_REOPEN, Boolean.TRUE);
+            try {
+                EditorWindow created = source.split(JSplitPane.HORIZONTAL_SPLIT, true, file, true, true, false);
+                if (created == null) {
+                    return;
+                }
+                if (source.isFileOpen(file)) {
+                    source.closeFile(file, true, false);
+                }
+            } finally {
+                file.putUserData(FileEditorManagerKeys.CLOSING_TO_REOPEN, null);
+            }
+            LOG.info("[my-pycharm] [分栏] " + file.getName() + " 已在新分栏打开：" + module.getName());
+        } catch (Exception e) {
+            LOG.warn("[my-pycharm] [分栏] 新分栏打开失败: " + file.getPath(), e);
         }
     }
 

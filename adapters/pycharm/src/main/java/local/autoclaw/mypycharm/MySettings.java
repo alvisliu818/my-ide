@@ -80,6 +80,8 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
     public static final class State {
         public boolean autoDiscover = true;
         public boolean openMdInSplitDown = true;
+        /** 不同模块（项目）的文件自动在不同分栏打开；同一模块的文件归到同一分栏。关闭后不自动调整分栏。 */
+        public boolean differentProjectSplit = true;
         /** 打开 Markdown 文件时自动应用的布局，取值为 MARKDOWN_LAYOUT_* 之一；null 表示尚未配置（按默认仅编辑器，并兼容旧布尔设置迁移）。 */
         @Nullable
         public String markdownOpenLayout;
@@ -107,6 +109,7 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
     public void loadState(State s) {
         state.autoDiscover = s.autoDiscover;
         state.openMdInSplitDown = s.openMdInSplitDown;
+        state.differentProjectSplit = s.differentProjectSplit;
         String layout = s.markdownOpenLayout;
         if (layout == null || layout.isEmpty()) {
             // 旧配置只有 markdownPreviewTopOnOpen；按旧值迁移，未配置过则用默认的仅编辑器
