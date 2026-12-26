@@ -756,6 +756,19 @@ function detectTocCompletion(
   return undefined;
 }
 
+/** 刚输入的冒号是否正好是 `(toc:` / `[toc:` / `[文字](toc:` 的那个冒号；用于只在这些场景主动触发补全。 */
+export function isTocColonTrigger(document: vscode.TextDocument, position: vscode.Position): boolean {
+  if (position.character <= 0) {
+    return false;
+  }
+  const line = document.lineAt(position.line).text;
+  if (line[position.character - 1] !== ':') {
+    return false;
+  }
+  const ctx = detectTocCompletion(document, position);
+  return !!ctx && ctx.partial === '';
+}
+
 /** TOC 输入补全：候选来自工作区已有定义 + 当前文档实时定义，输入序号自动过滤。 */
 export class TocCompletionProvider implements vscode.CompletionItemProvider {
   constructor(private readonly toc: TocProvider) {}

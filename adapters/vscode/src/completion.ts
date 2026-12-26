@@ -792,7 +792,8 @@ export class RelativePathCompletionProvider implements vscode.CompletionItemProv
 export function registerPathCompletions(ctx: vscode.ExtensionContext): void {
   const filter = { scheme: 'file' } as const;
   ctx.subscriptions.push(
-    vscode.languages.registerCompletionItemProvider(filter, new WikiPathCompletionProvider(), '[', '.', '/', '\\', ':'),
+    // 冒号不在触发字符里：普通冒号不应弹出建议列表；`[[路径:` 的冒号由下方 onDidChangeTextDocument 在上下文内 scheduleSuggest
+    vscode.languages.registerCompletionItemProvider(filter, new WikiPathCompletionProvider(), '[', '.', '/', '\\'),
     vscode.languages.registerCompletionItemProvider(filter, new RelativePathCompletionProvider(), '.', '/'),
   );
 
