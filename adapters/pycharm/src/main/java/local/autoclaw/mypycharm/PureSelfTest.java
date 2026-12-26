@@ -753,8 +753,8 @@ public final class PureSelfTest {
 
         check(!local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar(':'),
                 "普通冒号不应触发补全自动弹出");
-        check(local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar('['),
-                "`[` 应保留自动弹出触发");
+        check(!local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar('['),
+                "普通 `[` 不应触发补全自动弹出（`[[` 由上下文处理器触发）");
         check(local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar('.'), "`.` 应保留自动弹出触发");
         check(local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar('/'), "`/` 应保留自动弹出触发");
         check(local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar('\\'), "`\\` 应保留自动弹出触发");
