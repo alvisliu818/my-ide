@@ -13,6 +13,7 @@ import {
   editTocIndent,
   editTocMoveToRoot,
   editTocOutdent,
+  editTocSetNumber,
   editTocShiftDown,
   locateTocNode,
   renumberTocFromOne,
@@ -470,6 +471,77 @@ export class TocProvider
     return undefined;
   }
 
+  /**
+   * 右键「改序号…」：只改目标节点当前层级的末段序号（支持 0 和负数），同层其它节点与空号不动；
+   * 后代前缀与所有定义/跳转链接同步改写；目标序号被同级节点占用时拒绝。
+   */
+  async setNumber(arg?: unknown, selectedArg?: unknown): Promise<void> {
+    await this.ready();
+    const roots = this.treeRoots ?? [];
+    const isItem = (x: unknown): x is TocItem => x instanceof TocItem && x.occurrence === undefined;
+    let target: TocItem | undefined;
+    if (isItem(arg)) {
+      target = arg;
+    } else {
+      const selected = this.resolveSelectedPaths(arg, selectedArg);
+      if (selected.length === 1) {
+        target = this.findItem(selected[0]);
+      }
+    }
+    if (!target) {
+      vscode.window.setStatusBarMessage('My VS Code：请选择一个要改序号的 TOC 节点', 2500);
+      return;
+    }
+    const path = target.node.path;
+    const ctx = this.findTocNodeContext(path);
+    if (!ctx) {
+      return;
+    }
+    const current = path.split('.').pop() ?? '';
+    const parseInput = (raw: string | undefined): { num?: number; error?: string } => {
+      let text = (raw ?? '').trim();
+      const cut = path.lastIndexOf('.');
+      if (cut >= 0) {
+        const parentPrefix = path.slice(0, cut + 1);
+        if (text.startsWith(parentPrefix)) {
+          text = text.slice(parentPrefix.length);
+        }
+      }
+      if (!/^-?\d+$/.test(text)) {
+        return { error: '请输入整数（支持 0 和负数）' };
+      }
+      const num = Number(text);
+      if (!Number.isInteger(num) || num < -2147483648 || num > 2147483647) {
+        return { error: '序号超出整数范围' };
+      }
+      const conflict = ctx.siblings.find((s) => {
+        if (s.path === path) {
+          return false;
+        }
+        return Number(s.path.split('.').pop()) === num;
+      });
+      if (conflict) {
+        return { error: `序号 ${num} 已被同级节点「${conflict.title}」占用` };
+      }
+      return { num };
+    };
+    const input = await vscode.window.showInputBox({
+      title: '修改节点序号',
+      prompt: `输入「${target.node.title}」的新同级序号（当前 ${current}；支持 0 和负数，也可填完整位置号；子节点前缀与跳转链接同步改写）`,
+      value: current,
+      validateInput: (v) => parseInput(v).error,
+    });
+    if (input === undefined) {
+      return;
+    }
+    const parsed = parseInput(input);
+    if (parsed.num === undefined) {
+      return;
+    }
+    const plan = editTocSetNumber(roots, path, parsed.num);
+    await this.applyPlan(plan, [path]);
+  }
+
   /** 右键「下移并空出序号…」：输入 N 后把节点及后续同级节点（含后代）序号整体下移 N，中间空出 N 个空号。 */
   async shiftDown(arg?: unknown, selectedArg?: unknown): Promise<void> {
     await this.ready();
@@ -645,6 +717,22 @@ export class TocProvider
       }, 80);
     }
     this.flushPendingRefresh();
+  }
+
+  private findTocNodeContext(path: string): { node: TocNode; siblings: TocNode[] } | undefined {
+    const walk = (nodes: TocNode[]): { node: TocNode; siblings: TocNode[] } | undefined => {
+      for (const n of nodes) {
+        if (n.path === path) {
+          return { node: n, siblings: nodes };
+        }
+        const hit = walk(n.children);
+        if (hit) {
+          return hit;
+        }
+      }
+      return undefined;
+    };
+    return walk(this.treeRoots ?? []);
   }
 
   private findItem(targetPath: string): TocItem | undefined {
