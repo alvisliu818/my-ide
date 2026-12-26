@@ -39,6 +39,8 @@ dependencies {
         "D:/programs/PyCharm2026.3/lib/intellij.platform.vcs.shared.jar",
         "D:/programs/PyCharm2026.3/lib/intellij.platform.vcs.impl.shared.jar",
         "D:/programs/PyCharm2026.3/lib/intellij.platform.vcs.dvcs.impl.shared.jar",
+        // git diff 预览虚拟文件的底层 ChangeDiffRequestProducer
+        "D:/programs/PyCharm2026.3/plugins/platform-vcs-plugin/lib/modules/intellij.platform.vcs.impl.jar",
     ))
 }
 
