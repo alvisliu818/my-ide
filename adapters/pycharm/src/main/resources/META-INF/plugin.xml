@@ -27,6 +27,11 @@
     <depends>org.intellij.plugins.markdown</depends>
 
     <extensions defaultExtensionNs="com.intellij">
+        <!-- 打开前路由 FileEditorManager：不同项目文件直接落位到同模块分栏或新拆分栏，避免先开后搬的闪动 -->
+        <projectService serviceInterface="com.intellij.openapi.fileEditor.FileEditorManager"
+                        serviceImplementation="local.autoclaw.mypycharm.MyFileEditorManagerImpl"
+                        overrides="true"/>
+
         <vcs name="my-pycharm"
              vcsClass="local.autoclaw.mypycharm.vcs.MyVcs"
              displayName="My PyCharm（分离 Git 仓库）"

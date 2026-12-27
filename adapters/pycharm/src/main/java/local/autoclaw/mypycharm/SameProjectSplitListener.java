@@ -183,7 +183,7 @@ final class SameProjectSplitListener implements FileEditorManagerListener {
         return false;
     }
 
-    private static @Nullable Module moduleOf(@NotNull Project project, @NotNull VirtualFile file) {
+    static @Nullable Module moduleOf(@NotNull Project project, @NotNull VirtualFile file) {
         if (!file.isValid() || file.isDirectory()) {
             return null;
         }
