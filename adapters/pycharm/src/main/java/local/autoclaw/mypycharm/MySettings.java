@@ -38,6 +38,23 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
         return MARKDOWN_LAYOUT_EDITOR_ONLY;
     }
 
+    /** 编辑器代码面包屑悬浮同级列表：默认只列同缩进的函数/方法/类。 */
+    public static final String BREADCRUMB_SIBLING_FUNCTIONS_CLASSES = "functionsClasses";
+    /** 编辑器代码面包屑悬浮同级列表：只列同缩进且同类型（函数/方法、类、控制块各归其类）的项。 */
+    public static final String BREADCRUMB_SIBLING_SAME_TYPE = "sameType";
+    /** 编辑器代码面包屑悬浮同级列表：列出同缩进的所有内容（含赋值、导入、return 等语句）。 */
+    public static final String BREADCRUMB_SIBLING_ALL = "all";
+
+    public static String normalizeBreadcrumbSiblingScope(@Nullable String value) {
+        if (BREADCRUMB_SIBLING_SAME_TYPE.equals(value)) {
+            return BREADCRUMB_SIBLING_SAME_TYPE;
+        }
+        if (BREADCRUMB_SIBLING_ALL.equals(value)) {
+            return BREADCRUMB_SIBLING_ALL;
+        }
+        return BREADCRUMB_SIBLING_FUNCTIONS_CLASSES;
+    }
+
     public static final class BindingDef {
         public String workTree;
         public String gitDir;
@@ -85,6 +102,9 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
         /** 打开 Markdown 文件时自动应用的布局，取值为 MARKDOWN_LAYOUT_* 之一；null 表示尚未配置（按默认仅编辑器，并兼容旧布尔设置迁移）。 */
         @Nullable
         public String markdownOpenLayout;
+        /** 面包屑悬浮同级列表范围，取值为 BREADCRUMB_SIBLING_* 之一；默认同缩进的函数/方法/类。 */
+        @Nullable
+        public String breadcrumbSiblingScope;
         /** 旧版设置：true=自动上下分栏，false=不处理；仅用于迁移旧配置。 */
         @Nullable
         public Boolean markdownPreviewTopOnOpen;
@@ -98,6 +118,11 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
     /** 当前生效的 Markdown 打开布局（已归一化）。 */
     public String getMarkdownOpenLayout() {
         return normalizeMarkdownLayout(state.markdownOpenLayout);
+    }
+
+    /** 当前生效的面包屑悬浮同级列表范围（已归一化）。 */
+    public String getBreadcrumbSiblingScope() {
+        return normalizeBreadcrumbSiblingScope(state.breadcrumbSiblingScope);
     }
 
     @Override
@@ -121,6 +146,7 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
         }
         state.markdownOpenLayout = normalizeMarkdownLayout(layout);
         state.markdownPreviewTopOnOpen = null;
+        state.breadcrumbSiblingScope = normalizeBreadcrumbSiblingScope(s.breadcrumbSiblingScope);
         state.sameNameFileCopyContent = s.sameNameFileCopyContent;
         state.bindings = s.bindings == null ? new ArrayList<>() : s.bindings;
         state.customFileRules = s.customFileRules == null ? new ArrayList<>() : new ArrayList<>(s.customFileRules);

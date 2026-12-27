@@ -20,12 +20,18 @@ public final class MyConfigurable implements Configurable {
             "预览在上、编辑在下",
             "不处理（保持 PyCharm 默认）",
     };
+    private static final String[] BREADCRUMB_SIBLING_LABELS = {
+            "同缩进的函数/方法/类（默认）",
+            "同缩进的同类型",
+            "同缩进的所有内容",
+    };
 
     private final Project project;
     private JCheckBox autoDiscover;
     private JCheckBox differentProjectSplit;
     private JCheckBox openMdInSplitDown;
     private JComboBox<String> markdownLayoutCombo;
+    private JComboBox<String> breadcrumbSiblingCombo;
     private JCheckBox sameNameFileCopyContent;
     private DefaultTableModel model;
     private JTable table;
@@ -60,6 +66,10 @@ public final class MyConfigurable implements Configurable {
         markdownLayoutCombo = new JComboBox<>(MARKDOWN_LAYOUT_LABELS);
         markdownLayoutCombo.setSelectedIndex(markdownLayoutIndex(st.getMarkdownOpenLayout()));
         markdownLayoutCombo.addActionListener(l -> modified = true);
+        breadcrumbSiblingCombo = new JComboBox<>(BREADCRUMB_SIBLING_LABELS);
+        breadcrumbSiblingCombo.setSelectedIndex(breadcrumbSiblingIndex(st.getBreadcrumbSiblingScope()));
+        breadcrumbSiblingCombo.setToolTipText("鼠标悬浮在编辑器顶部代码面包屑上时展开的同级列表范围（都只列与当前项同缩进的内容）");
+        breadcrumbSiblingCombo.addActionListener(l -> modified = true);
         sameNameFileCopyContent = new JCheckBox("生成同名文件时复制原文件内容（关闭则创建空文件）", st.getState().sameNameFileCopyContent);
         sameNameFileCopyContent.addActionListener(l -> modified = true);
 
@@ -154,6 +164,11 @@ public final class MyConfigurable implements Configurable {
         markdownLayoutRow.add(new JLabel("打开 Markdown 文件时自动应用布局："));
         markdownLayoutRow.add(markdownLayoutCombo);
 
+        JPanel breadcrumbSiblingRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        breadcrumbSiblingRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        breadcrumbSiblingRow.add(new JLabel("代码面包屑悬浮展开同级列表："));
+        breadcrumbSiblingRow.add(breadcrumbSiblingCombo);
+
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         panel.setBorder(JBUI.Borders.empty(8));
         JPanel north = new JPanel();
@@ -162,11 +177,13 @@ public final class MyConfigurable implements Configurable {
         differentProjectSplit.setAlignmentX(Component.LEFT_ALIGNMENT);
         openMdInSplitDown.setAlignmentX(Component.LEFT_ALIGNMENT);
         markdownLayoutRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        breadcrumbSiblingRow.setAlignmentX(Component.LEFT_ALIGNMENT);
         sameNameFileCopyContent.setAlignmentX(Component.LEFT_ALIGNMENT);
         north.add(autoDiscover);
         north.add(differentProjectSplit);
         north.add(openMdInSplitDown);
         north.add(markdownLayoutRow);
+        north.add(breadcrumbSiblingRow);
         north.add(sameNameFileCopyContent);
         panel.add(north, BorderLayout.NORTH);
         panel.add(split, BorderLayout.CENTER);
@@ -186,6 +203,7 @@ public final class MyConfigurable implements Configurable {
         st.getState().openMdInSplitDown = openMdInSplitDown.isSelected();
         st.getState().markdownOpenLayout = markdownLayoutValue(markdownLayoutCombo.getSelectedIndex());
         st.getState().markdownPreviewTopOnOpen = null;
+        st.getState().breadcrumbSiblingScope = breadcrumbSiblingValue(breadcrumbSiblingCombo.getSelectedIndex());
         st.getState().sameNameFileCopyContent = sameNameFileCopyContent.isSelected();
         List<MySettings.BindingDef> defs = new ArrayList<>();
         for (int i = 0; i < model.getRowCount(); i++) {
@@ -231,6 +249,7 @@ public final class MyConfigurable implements Configurable {
         differentProjectSplit.setSelected(st.getState().differentProjectSplit);
         openMdInSplitDown.setSelected(st.getState().openMdInSplitDown);
         markdownLayoutCombo.setSelectedIndex(markdownLayoutIndex(st.getMarkdownOpenLayout()));
+        breadcrumbSiblingCombo.setSelectedIndex(breadcrumbSiblingIndex(st.getBreadcrumbSiblingScope()));
         sameNameFileCopyContent.setSelected(st.getState().sameNameFileCopyContent);
         model.setRowCount(0);
         for (MySettings.BindingDef d : st.getState().bindings) {
@@ -261,6 +280,26 @@ public final class MyConfigurable implements Configurable {
             return MySettings.MARKDOWN_LAYOUT_NONE;
         }
         return MySettings.MARKDOWN_LAYOUT_EDITOR_ONLY;
+    }
+
+    private static int breadcrumbSiblingIndex(String scope) {
+        if (MySettings.BREADCRUMB_SIBLING_SAME_TYPE.equals(scope)) {
+            return 1;
+        }
+        if (MySettings.BREADCRUMB_SIBLING_ALL.equals(scope)) {
+            return 2;
+        }
+        return 0;
+    }
+
+    private static String breadcrumbSiblingValue(int index) {
+        if (index == 1) {
+            return MySettings.BREADCRUMB_SIBLING_SAME_TYPE;
+        }
+        if (index == 2) {
+            return MySettings.BREADCRUMB_SIBLING_ALL;
+        }
+        return MySettings.BREADCRUMB_SIBLING_FUNCTIONS_CLASSES;
     }
 
     private static String str(Object o) {
