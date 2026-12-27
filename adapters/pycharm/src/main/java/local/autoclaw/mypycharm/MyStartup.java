@@ -17,6 +17,7 @@ public final class MyStartup implements ProjectActivity {
     public Object execute(@NotNull Project project, @NotNull Continuation<? super Unit> continuation) {
         MyReposService.getInstance(project).bootstrap();
         MyTocIndexEvents.install(project);
+        EditorBreadcrumbSiblingHover.install(project);
         project.getMessageBus()
                 .connect(project)
                 .subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, new MarkdownEditorListener(project));
