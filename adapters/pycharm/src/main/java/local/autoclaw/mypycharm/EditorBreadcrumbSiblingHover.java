@@ -183,9 +183,6 @@ public final class EditorBreadcrumbSiblingHover implements Disposable {
         if (data == null || data.items.isEmpty()) {
             return;
         }
-        if (data.items.size() == 1 && data.items.get(0).current) {
-            return;
-        }
         IdeTooltipManager.getInstance().hideCurrentNow(true);
         SiblingItem current = null;
         for (SiblingItem item : data.items) {
@@ -319,7 +316,20 @@ public final class EditorBreadcrumbSiblingHover implements Disposable {
             items.add(new SiblingItem(pointer, text, icon, current));
         }
         if (items.isEmpty()) {
-            return null;
+            // 没有符合筛选范围的同级项时，仍用插件弹层展示当前项，避免落入偏移的原生 tooltip。
+            String text = elementInfo(provider, element);
+            if (text == null || text.isEmpty()) {
+                text = summaryText(element);
+            }
+            if (text == null || text.isEmpty()) {
+                text = crumb.getText();
+            }
+            if (text == null || text.isEmpty()) {
+                return null;
+            }
+            Icon icon = accepts(provider, element) ? elementIcon(provider, element) : null;
+            SmartPsiElementPointer<PsiElement> pointer = pointerManager.createSmartPsiElementPointer(element);
+            items.add(new SiblingItem(pointer, text, icon, true));
         }
         String currentText = elementInfo(provider, element);
         if (currentText == null) {
