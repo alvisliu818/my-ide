@@ -169,6 +169,11 @@
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
         </action>
 
+        <action id="myPycharm.toggleDifferentProjectSplit"
+                class="local.autoclaw.mypycharm.ToggleDifferentProjectSplitAction"
+                text="不同项目文件在不同分栏打开"
+                description="切换设置「不同项目文件在不同分栏打开」（也可在 设置 → Tools → My PyCharm 中修改）"/>
+
         <action id="myPycharm.newSameNameOtherFile" class="local.autoclaw.mypycharm.NewSameNameOtherFileAction"
                 text="新建同名其他文件" icon="AllIcons.Actions.AddFile">
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
