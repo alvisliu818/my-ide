@@ -66,7 +66,7 @@ final class SameProjectSplitListener implements FileEditorManagerListener {
         if (project.isDisposed() || !file.isValid()) {
             return;
         }
-        if (!MySettings.getInstance(project).getState().differentProjectSplit) {
+        if (!MySettings.getInstance().getState().differentProjectSplit) {
             return;
         }
         FileEditorManager fem = FileEditorManager.getInstance(project);

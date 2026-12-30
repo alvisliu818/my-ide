@@ -15,7 +15,7 @@ import java.util.List;
 
 /**
  * 右键「按配置生成同名文件」动态子菜单（在 plugin.xml 里只注册这一个 group）。
- * getChildren 在每次菜单弹出时重新读项目设置并把每条规则变成一个 AnAction，
+ * getChildren 在每次菜单弹出时重新读全局设置并把每条规则变成一个 AnAction，
  * 所以设置页增删改规则后立即生效——不用改 plugin.xml、不用重新打包、不用重启 IDE。
  */
 public final class CustomSameNameFileGroup extends DefaultActionGroup {
@@ -42,7 +42,7 @@ public final class CustomSameNameFileGroup extends DefaultActionGroup {
             return AnAction.EMPTY_ARRAY;
         }
         List<AnAction> actions = new ArrayList<>();
-        List<MySettings.CustomFileRule> rules = MySettings.getInstance(project).getState().customFileRules;
+        List<MySettings.CustomFileRule> rules = MySettings.getInstance().getState().customFileRules;
         if (rules != null) {
             for (MySettings.CustomFileRule rule : rules) {
                 if (rule == null) {

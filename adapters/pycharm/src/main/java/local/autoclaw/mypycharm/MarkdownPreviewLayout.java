@@ -63,7 +63,7 @@ public final class MarkdownPreviewLayout {
         if (!isMarkdown(file)) {
             return;
         }
-        if (MySettings.MARKDOWN_LAYOUT_NONE.equals(MySettings.getInstance(project).getMarkdownOpenLayout())) {
+        if (MySettings.MARKDOWN_LAYOUT_NONE.equals(MySettings.getInstance().getMarkdownOpenLayout())) {
             return;
         }
         ApplicationManager.getApplication().invokeLater(() -> attemptAutoApply(project, file, 0));
@@ -77,7 +77,7 @@ public final class MarkdownPreviewLayout {
         if (project.isDisposed() || !file.isValid()) {
             return;
         }
-        String layout = MySettings.getInstance(project).getMarkdownOpenLayout();
+        String layout = MySettings.getInstance().getMarkdownOpenLayout();
         if (MySettings.MARKDOWN_LAYOUT_NONE.equals(layout)) {
             return;
         }

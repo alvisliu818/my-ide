@@ -1,10 +1,10 @@
 package local.autoclaw.mypycharm;
 
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.PersistentStateComponent;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
-import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -16,8 +16,9 @@ import java.util.List;
  * ② 手动绑定补充（bindings 列表）；
  * ③ 自定义同名文件规则（customFileRules）：每条规则在右键「按配置生成同名文件」子菜单里
  *    动态生成一个动作，改完设置即时生效，无需重装/重启。
+ * 应用级（全局）存储：持久化在 IDE 配置目录 options/MyPycharmSettings.xml，所有项目共享同一份设置。
  */
-@Service(Service.Level.PROJECT)
+@Service(Service.Level.APP)
 @State(name = "MyPycharmSettings", storages = @Storage("MyPycharmSettings.xml"))
 public final class MySettings implements PersistentStateComponent<MySettings.State> {
 
@@ -152,7 +153,7 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
         state.customFileRules = s.customFileRules == null ? new ArrayList<>() : new ArrayList<>(s.customFileRules);
     }
 
-    public static MySettings getInstance(Project project) {
-        return project.getService(MySettings.class);
+    public static MySettings getInstance() {
+        return ApplicationManager.getApplication().getService(MySettings.class);
     }
 }

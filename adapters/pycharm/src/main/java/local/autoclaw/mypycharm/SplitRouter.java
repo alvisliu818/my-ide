@@ -40,7 +40,7 @@ final class SplitRouter {
         if (project.isDisposed() || !file.isValid() || file.isDirectory()) {
             return null;
         }
-        if (!MySettings.getInstance(project).getState().differentProjectSplit) {
+        if (!MySettings.getInstance().getState().differentProjectSplit) {
             return null;
         }
         // 用户明确要求新窗口/右拆分（快捷键）时尊重平台行为

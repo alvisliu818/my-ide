@@ -69,7 +69,7 @@ public final class NewSameNameFileAction extends AnAction {
             return;
         }
         byte[] content = null;
-        if (MySettings.getInstance(project).getState().sameNameFileCopyContent) {
+        if (MySettings.getInstance().getState().sameNameFileCopyContent) {
             try (InputStream in = f.getInputStream()) {
                 content = in.readAllBytes();
             } catch (IOException ex) {

@@ -95,7 +95,7 @@ public final class MyReposService implements Disposable {
     public void reload() {
         List<MyBinding> discovered = new ArrayList<>();
         Map<String, MyBinding> byGitDir = new LinkedHashMap<>();
-        MySettings st = MySettings.getInstance(project);
+        MySettings st = MySettings.getInstance();
 
         // 1) 手动绑定
         for (MySettings.BindingDef d : st.getState().bindings) {

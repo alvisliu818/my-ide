@@ -3,6 +3,7 @@ package local.autoclaw.mypycharm;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectManager;
 import com.intellij.util.ui.JBUI;
 import local.autoclaw.core.NamingKt;
 import org.jetbrains.annotations.Nullable;
@@ -13,7 +14,7 @@ import java.awt.*;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 设置页（对齐 myVscode.autoDiscover / myVscode.bindings 配置项 + 自定义同名文件规则）。 */
+/** 全局设置页（applicationConfigurable，对齐 myVscode.autoDiscover / myVscode.bindings 配置项 + 自定义同名文件规则）。 */
 public final class MyConfigurable implements Configurable {
     private static final String[] MARKDOWN_LAYOUT_LABELS = {
             "仅编辑器",
@@ -26,7 +27,6 @@ public final class MyConfigurable implements Configurable {
             "同缩进的所有内容",
     };
 
-    private final Project project;
     private JCheckBox autoDiscover;
     private JCheckBox differentProjectSplit;
     private JCheckBox openMdInSplitDown;
@@ -39,8 +39,7 @@ public final class MyConfigurable implements Configurable {
     private JTable ruleTable;
     private boolean modified;
 
-    public MyConfigurable(Project project) {
-        this.project = project;
+    public MyConfigurable() {
     }
 
     @Override
@@ -55,7 +54,7 @@ public final class MyConfigurable implements Configurable {
 
     @Override
     public @Nullable JComponent createComponent() {
-        MySettings st = MySettings.getInstance(project);
+        MySettings st = MySettings.getInstance();
         autoDiscover = new JCheckBox("自动解析各根目录下 *-gl.sh 包装脚本中的 --git-dir / --work-tree", st.getState().autoDiscover);
         autoDiscover.addActionListener(l -> modified = true);
         differentProjectSplit = new JCheckBox("不同项目文件在不同分栏打开", st.getState().differentProjectSplit);
@@ -197,7 +196,7 @@ public final class MyConfigurable implements Configurable {
 
     @Override
     public void apply() {
-        MySettings st = MySettings.getInstance(project);
+        MySettings st = MySettings.getInstance();
         st.getState().autoDiscover = autoDiscover.isSelected();
         st.getState().differentProjectSplit = differentProjectSplit.isSelected();
         st.getState().openMdInSplitDown = openMdInSplitDown.isSelected();
@@ -231,12 +230,19 @@ public final class MyConfigurable implements Configurable {
         }
         st.getState().customFileRules = rules;
         modified = false;
+        // 设置是应用级全局的：对所有已打开项目重新加载绑定并应用目录映射
+        Project[] projects = ProjectManager.getInstance().getOpenProjects();
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            MyReposService svc = MyReposService.getInstance(project);
-            svc.reload();
+            for (Project p : projects) {
+                if (!p.isDisposed()) {
+                    MyReposService.getInstance(p).reload();
+                }
+            }
             ApplicationManager.getApplication().invokeLater(() -> {
-                if (!project.isDisposed()) {
-                    svc.applyDirectoryMappings();
+                for (Project p : projects) {
+                    if (!p.isDisposed()) {
+                        MyReposService.getInstance(p).applyDirectoryMappings();
+                    }
                 }
             });
         });
@@ -244,7 +250,7 @@ public final class MyConfigurable implements Configurable {
 
     @Override
     public void reset() {
-        MySettings st = MySettings.getInstance(project);
+        MySettings st = MySettings.getInstance();
         autoDiscover.setSelected(st.getState().autoDiscover);
         differentProjectSplit.setSelected(st.getState().differentProjectSplit);
         openMdInSplitDown.setSelected(st.getState().openMdInSplitDown);

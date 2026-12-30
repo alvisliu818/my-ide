@@ -75,7 +75,7 @@ public final class NewSameNameMdAction extends AnAction {
         if (md == null) {
             return;
         }
-        if (MySettings.getInstance(project).getState().openMdInSplitDown) {
+        if (MySettings.getInstance().getState().openMdInSplitDown) {
             // 下方分栏打开：需要当前有编辑器可拆；没有则回退普通打开
             FileEditorManagerEx fem = FileEditorManagerEx.getInstanceEx(project);
             if (FileEditorManager.getInstance(project).getSelectedTextEditor() != null

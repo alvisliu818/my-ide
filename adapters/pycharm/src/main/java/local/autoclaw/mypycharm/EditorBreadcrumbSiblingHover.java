@@ -262,7 +262,7 @@ public final class EditorBreadcrumbSiblingHover implements Disposable {
         if (parent == null) {
             return null;
         }
-        String mode = MySettings.getInstance(project).getBreadcrumbSiblingScope();
+        String mode = MySettings.getInstance().getBreadcrumbSiblingScope();
         PsiFile containingFile = element.getContainingFile();
         Document document = containingFile == null ? null : PsiDocumentManager.getInstance(project).getDocument(containingFile);
         boolean pythonFile = containingFile instanceof PyFile;

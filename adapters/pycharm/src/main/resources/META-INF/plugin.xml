@@ -108,11 +108,10 @@
 
         <notificationGroup id="My Pycharm" displayType="BALLOON"/>
 
-        <projectConfigurable parentId="tools"
-                             instance="local.autoclaw.mypycharm.MyConfigurable"
-                             id="local.autoclaw.mypycharm"
-                             displayName="My PyCharm"
-                             nonDefaultProject="true"/>
+        <applicationConfigurable parentId="tools"
+                                 instance="local.autoclaw.mypycharm.MyConfigurable"
+                                 id="local.autoclaw.mypycharm"
+                                 displayName="My PyCharm"/>
     </extensions>
 
     <actions>

@@ -8,7 +8,7 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * 命令面板（查找操作）入口：切换「不同项目文件在不同分栏打开」。
- * 设置页 Tools → My PyCharm 中原有勾选项保留，两处读写同一项目级设置。
+ * 设置页 Tools → My PyCharm 中原有勾选项保留，两处读写同一应用级设置（全局生效）。
  */
 public final class ToggleDifferentProjectSplitAction extends ToggleAction {
     public ToggleDifferentProjectSplitAction() {
@@ -23,7 +23,7 @@ public final class ToggleDifferentProjectSplitAction extends ToggleAction {
     @Override
     public boolean isSelected(@NotNull AnActionEvent e) {
         Project project = e.getProject();
-        return project != null && MySettings.getInstance(project).getState().differentProjectSplit;
+        return project != null && MySettings.getInstance().getState().differentProjectSplit;
     }
 
     @Override
@@ -32,7 +32,7 @@ public final class ToggleDifferentProjectSplitAction extends ToggleAction {
         if (project == null) {
             return;
         }
-        MySettings.State settings = MySettings.getInstance(project).getState();
+        MySettings.State settings = MySettings.getInstance().getState();
         if (settings.differentProjectSplit == state) {
             return;
         }

@@ -94,7 +94,7 @@ npm run package   # my-vscode-1.0.0.vsix
 
 ## 设置对照
 
-| 语义 | PyCharm（Settings → Tools → My PyCharm） | VS Code（settings.json） |
+| 语义 | PyCharm（Settings → Tools → My PyCharm，应用级全局设置） | VS Code（settings.json） |
 | --- | --- | --- |
 | 自动发现 `*-gl.sh` | `自动发现`（默认开） | `myVscode.autoDiscover`（默认开） |
 | 手动绑定 | 绑定表格（工作树 / git 目录 / 名称 / 强制接管） | `myVscode.bindings` |
