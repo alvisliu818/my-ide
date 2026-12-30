@@ -16,7 +16,10 @@ my-ide/
 ├─ adapters/
 │  ├─ pycharm/               IntelliJ 平台适配层（Java，VCS/UI/设置持久化）
 │  └─ vscode/                VS Code 适配层（TypeScript，SCM/补全/树视图）
-├─ scripts/build.ps1         一键构建两端产物
+├─ presets/pycharm/          PyCharm 全局配置预设（代码样式/检查/docstring 默认/外部工具），随仓库版本管理
+├─ scripts/
+│  ├─ build.ps1              一键构建两端产物
+│  └─ apply-pycharm-presets.ps1  把 presets/pycharm 应用到本机 PyCharm（全局文件 + 项目 .iml docstring）
 └─ gradle.properties         统一 Gradle 属性（含 Kotlin/JS 与 PyCharm 打包开关）
 ```
 
@@ -91,6 +94,24 @@ npm run bundle    # dist/my-vscode.js
 npm test          # 同一套语义断言（Node）
 npm run package   # my-vscode-1.0.0.vsix
 ```
+
+## PyCharm 配置预设
+
+`presets/pycharm/` 保存全局（非项目绑定）的 PyCharm 配置，作为唯一来源随 git 版本管理：
+
+- `codestyles/Default.xml`：全局代码样式 `Default` 方案（右边距 88；Python 4 空格、续行缩进 4、保留换行；JS/Vue/JSON/CSS/HTML 2 空格）；
+- `inspection/Default.xml`：全局检查 profile（关闭 DuplicatedCode / HttpUrlsUsage / PyBroadException / PyShadowingBuiltins / PyShadowingNames，开启 PyPackageRequirements 并带忽略包名单）；
+- `options/PyDocumentationSettings.xml`：Docstring 全局默认格式 `NUMPY`（只影响之后新建的项目/模块）；
+- `tools/External Tools.xml`：全局外部工具（Format with Ruff / Format only Ruff）。
+
+换机、重装或想复位时，退出 PyCharm 后执行（会先备份被覆盖的旧文件为 `*.bak-<时间戳>`，并同步所有项目 Python 模块 `.iml` 的 docstring 格式）：
+
+```powershell
+pwsh scripts\apply-pycharm-presets.ps1           # 应用全局文件 + 扫描 E:\HOME\Code 下项目 .iml
+pwsh scripts\apply-pycharm-presets.ps1 -DryRun   # 仅预览
+```
+
+说明见 `presets/pycharm/README.md`。项目绑定项（解释器、模块、运行配置、VCS、部署）不在此列。
 
 ## 设置对照
 
