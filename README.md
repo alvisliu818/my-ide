@@ -102,7 +102,7 @@ npm run package   # my-vscode-1.0.0.vsix
 - `codestyles/Default.xml`：全局代码样式 `Default` 方案（右边距 88；Python 4 空格、续行缩进 4、保留换行；JS/Vue/JSON/CSS/HTML 2 空格）；
 - `inspection/Default.xml`：全局检查 profile（关闭 DuplicatedCode / HttpUrlsUsage / PyBroadException / PyShadowingBuiltins / PyShadowingNames，开启 PyPackageRequirements 并带忽略包名单）；
 - `options/PyDocumentationSettings.xml`：Docstring 全局默认格式 `NUMPY`（只影响之后新建的项目/模块）；
-- `tools/External Tools.xml`：全局外部工具（Format with Ruff / Format only Ruff）。
+- `tools/External Tools.xml`：全局外部工具（Format with Ruff / Format only Ruff，脚本为同目录的 `format_file.ps1` / `format_only.ps1`）。
 
 换机、重装或想复位时，退出 PyCharm 后执行（会先备份被覆盖的旧文件为 `*.bak-<时间戳>`，并同步所有项目 Python 模块 `.iml` 的 docstring 格式）：
 
