@@ -20,3 +20,7 @@ Thumbs.db
 
 # 项目隐私记忆（由 E:\HOME\Code 私有仓跟踪）
 .workbuddy/
+
+# markdown 文档由外层私有仓库 E:\HOME\Code 管理，公开仓库仅保留根 README.md
+*.md
+!/README.md
