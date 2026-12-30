@@ -112,6 +112,7 @@ pwsh scripts\apply-pycharm-presets.ps1 -DryRun   # 仅预览
 ```
 
 说明见 `presets/pycharm/README.md`。项目绑定项（解释器、模块、运行配置、VCS、部署）不在此列。
+PyCharm 里也可以直接点：`设置 → Tools → My PyCharm → 「应用全局预设」`（`presets/pycharm` 构建时打进插件 jar；左侧「全局预设扫描根目录」可改扫描目录，默认 `E:\HOME\Code`）。
 
 ## 设置对照
 

@@ -9,6 +9,8 @@ import local.autoclaw.core.NamingKt;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.util.ArrayList;
@@ -37,6 +39,8 @@ public final class MyConfigurable implements Configurable {
     private JTable table;
     private DefaultTableModel ruleModel;
     private JTable ruleTable;
+    private JTextField presetRootsField;
+    private JPanel page;
     private boolean modified;
 
     public MyConfigurable() {
@@ -71,6 +75,34 @@ public final class MyConfigurable implements Configurable {
         breadcrumbSiblingCombo.addActionListener(l -> modified = true);
         sameNameFileCopyContent = new JCheckBox("生成同名文件时复制原文件内容（关闭则创建空文件）", st.getState().sameNameFileCopyContent);
         sameNameFileCopyContent.addActionListener(l -> modified = true);
+
+        presetRootsField = new JTextField(st.getPresetCodeRoots(), 32);
+        presetRootsField.setToolTipText("应用全局预设时扫描这些目录下的 .idea 与 Python 模块 .iml（多个用 ; 或 , 分隔）");
+        presetRootsField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                modified = true;
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                modified = true;
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                modified = true;
+            }
+        });
+        JButton applyPresetButton = new JButton("应用全局预设");
+        applyPresetButton.setToolTipText("把 presets/pycharm 的全局预设（代码样式 Default、检查 profile、Docstring 默认格式、外部工具）"
+                + "写入本机 PyCharm，并更新各项目 Python 模块的 docstring 设置；代码样式/检查/外部工具重启 PyCharm 后生效");
+        applyPresetButton.addActionListener(l -> applyPresets());
+        JPanel presetRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        presetRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        presetRow.add(new JLabel("全局预设扫描根目录："));
+        presetRow.add(presetRootsField);
+        presetRow.add(applyPresetButton);
 
         model = new DefaultTableModel(new Object[]{"工作树", "git 目录", "名称", "强制接管"}, 0) {
             @Override
@@ -184,8 +216,10 @@ public final class MyConfigurable implements Configurable {
         north.add(markdownLayoutRow);
         north.add(breadcrumbSiblingRow);
         north.add(sameNameFileCopyContent);
+        north.add(presetRow);
         panel.add(north, BorderLayout.NORTH);
         panel.add(split, BorderLayout.CENTER);
+        this.page = panel;
         return panel;
     }
 
@@ -204,6 +238,7 @@ public final class MyConfigurable implements Configurable {
         st.getState().markdownPreviewTopOnOpen = null;
         st.getState().breadcrumbSiblingScope = breadcrumbSiblingValue(breadcrumbSiblingCombo.getSelectedIndex());
         st.getState().sameNameFileCopyContent = sameNameFileCopyContent.isSelected();
+        st.getState().presetCodeRoots = presetRootsField.getText().trim();
         List<MySettings.BindingDef> defs = new ArrayList<>();
         for (int i = 0; i < model.getRowCount(); i++) {
             String wt = str(model.getValueAt(i, 0));
@@ -257,6 +292,7 @@ public final class MyConfigurable implements Configurable {
         markdownLayoutCombo.setSelectedIndex(markdownLayoutIndex(st.getMarkdownOpenLayout()));
         breadcrumbSiblingCombo.setSelectedIndex(breadcrumbSiblingIndex(st.getBreadcrumbSiblingScope()));
         sameNameFileCopyContent.setSelected(st.getState().sameNameFileCopyContent);
+        presetRootsField.setText(st.getPresetCodeRoots());
         model.setRowCount(0);
         for (MySettings.BindingDef d : st.getState().bindings) {
             model.addRow(new Object[]{d.workTree, d.gitDir, d.label, d.force});
@@ -266,6 +302,53 @@ public final class MyConfigurable implements Configurable {
             ruleModel.addRow(new Object[]{r.label, r.suffix, r.template, r.copyContent});
         }
         modified = false;
+    }
+
+    /** 应用全局预设：后台线程写本机全局配置 + 扫描项目 .iml 的 docstring 格式，完成后回到 EDT 同步内存并弹结果。 */
+    private void applyPresets() {
+        String rootsText = presetRootsField.getText();
+        MySettings.getInstance().getState().presetCodeRoots = rootsText.trim();
+        List<java.nio.file.Path> roots = MyPresetApplier.parseRoots(rootsText);
+        JComponent parent = page;
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            MyPresetFiles.Result result = MyPresetApplier.applyToDisk(roots);
+            ApplicationManager.getApplication().invokeLater(() -> {
+                String memNote;
+                try {
+                    int n = MyPresetApplier.syncDocstringInMemory(result.docstringFormat);
+                    memNote = "已同步 IDE 内存中的 Docstring 设置：应用级默认 + 已打开项目的 " + n + " 个 Python 模块";
+                } catch (Throwable t) {
+                    memNote = "同步 IDE 内存中的 Docstring 设置失败（重启后会按已写入的配置生效）：" + t.getMessage();
+                }
+                JOptionPane.showMessageDialog(parent, buildPresetResultMessage(result, memNote), "应用全局预设",
+                        JOptionPane.INFORMATION_MESSAGE);
+            });
+        });
+    }
+
+    private static String buildPresetResultMessage(MyPresetFiles.Result r, String memNote) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("全局配置文件：更新 ").append(r.globalChanged.size()).append(" 个");
+        if (!r.globalChanged.isEmpty()) {
+            sb.append("（").append(String.join("、", r.globalChanged)).append("）");
+        }
+        sb.append("，已一致 ").append(r.globalSame.size()).append(" 个");
+        if (!r.globalMissing.isEmpty()) {
+            sb.append("，预设缺失：").append(String.join("、", r.globalMissing));
+        }
+        sb.append('\n').append("Python 模块 .iml：共 ").append(r.imlTotal).append(" 个，写入 docstring=")
+                .append(r.docstringFormat).append(" 的 ").append(r.imlChanged.size()).append(" 个");
+        if (!r.warnings.isEmpty()) {
+            sb.append('\n').append("警告：");
+            for (String w : r.warnings) {
+                sb.append('\n').append("  · ").append(w);
+            }
+        }
+        if (memNote != null && !memNote.isEmpty()) {
+            sb.append('\n').append(memNote);
+        }
+        sb.append("\n\n代码样式 / 检查 profile / 外部工具等全局配置文件重启 PyCharm 后生效。");
+        return sb.toString();
     }
 
     private static int markdownLayoutIndex(String layout) {

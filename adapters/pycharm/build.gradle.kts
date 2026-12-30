@@ -52,6 +52,13 @@ java {
     }
 }
 
+// 仓库根 presets/pycharm 作为插件资源打进 jar（/presets/pycharm/...），供设置页「应用全局预设」按钮读取
+tasks.processResources {
+    from(rootProject.file("presets/pycharm")) {
+        into("presets/pycharm")
+    }
+}
+
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
     options.release.set(25)

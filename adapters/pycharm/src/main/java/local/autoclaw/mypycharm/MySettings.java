@@ -110,11 +110,25 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
         @Nullable
         public Boolean markdownPreviewTopOnOpen;
         public boolean sameNameFileCopyContent = false;
+        /** 应用全局预设时扫描项目 .idea / .iml 的根目录（; 或 , 分隔）；null/空时用默认 E:\HOME\Code。 */
+        @Nullable
+        public String presetCodeRoots;
         public List<BindingDef> bindings = new ArrayList<>();
         public List<CustomFileRule> customFileRules = new ArrayList<>();
     }
 
+    /** 应用全局预设的默认扫描根目录。 */
+    public static final String DEFAULT_PRESET_CODE_ROOTS = "E:\\HOME\\Code";
+
     private final State state = new State();
+
+    /** 应用全局预设的扫描根目录（已归一化，空则默认 E:\HOME\Code）。 */
+    public String getPresetCodeRoots() {
+        if (state.presetCodeRoots == null || state.presetCodeRoots.isBlank()) {
+            return DEFAULT_PRESET_CODE_ROOTS;
+        }
+        return state.presetCodeRoots;
+    }
 
     /** 当前生效的 Markdown 打开布局（已归一化）。 */
     public String getMarkdownOpenLayout() {
@@ -149,6 +163,7 @@ public final class MySettings implements PersistentStateComponent<MySettings.Sta
         state.markdownPreviewTopOnOpen = null;
         state.breadcrumbSiblingScope = normalizeBreadcrumbSiblingScope(s.breadcrumbSiblingScope);
         state.sameNameFileCopyContent = s.sameNameFileCopyContent;
+        state.presetCodeRoots = s.presetCodeRoots;
         state.bindings = s.bindings == null ? new ArrayList<>() : s.bindings;
         state.customFileRules = s.customFileRules == null ? new ArrayList<>() : new ArrayList<>(s.customFileRules);
     }

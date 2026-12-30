@@ -809,11 +809,98 @@ public final class PureSelfTest {
         check(local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar('/'), "`/` 应保留自动弹出触发");
         check(local.autoclaw.mypycharm.completion.CompletionAutoPopupRules.isAutoPopupTriggerChar('\\'), "`\\` 应保留自动弹出触发");
 
+        try {
+            presetFilesSelfTest();
+        } catch (Throwable t) {
+            fail("PyCharm 全局预设应用测试失败: " + t);
+        }
+
         if (failures > 0) {
             System.out.println(failures + " 项断言失败");
             System.exit(1);
         }
         System.out.println("全部冒烟测试通过");
+    }
+
+    private static void presetFilesSelfTest() throws Exception {
+        Path repoRoot = Path.of("").toAbsolutePath();
+        Path presetDir = repoRoot.resolve("presets").resolve("pycharm");
+        check(Files.isDirectory(presetDir), "仓库 presets/pycharm 目录应存在（selfTest 工作目录为仓库根）: " + presetDir);
+        java.util.function.Function<String, byte[]> loader = rel -> {
+            try {
+                Path p = presetDir.resolve(rel.replace('/', java.io.File.separatorChar));
+                return Files.isRegularFile(p) ? Files.readAllBytes(p) : null;
+            } catch (Exception e) {
+                return null;
+            }
+        };
+
+        Path tmp = Files.createTempDirectory("mypycharm-preset-test-");
+        try {
+            Path cfg = tmp.resolve("cfg");
+            Path code = tmp.resolve("code");
+            Path idea = code.resolve("proj1").resolve(".idea");
+            Files.createDirectories(idea);
+            Files.writeString(idea.resolve("p1.iml"),
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<module type=\"PYTHON_MODULE\" version=\"4\">\n  <component name=\"NewModuleRootManager\" />\n  <component name=\"PyDocumentationSettings\" />\n</module>\n");
+            Files.writeString(idea.resolve("p2.iml"),
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<module type=\"PYTHON_MODULE\" version=\"4\">\r\n  <component name=\"NewModuleRootManager\" />\r\n</module>\r\n");
+            Files.writeString(idea.resolve("p3.iml"),
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<module type=\"PYTHON_MODULE\" version=\"4\">\n  <component name=\"PyDocumentationSettings\">\n    <option name=\"format\" value=\"REST\" />\n  </component>\n</module>\n");
+            Files.writeString(idea.resolve("p4.iml"),
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<module type=\"JAVA_MODULE\" version=\"4\">\n</module>\n");
+            StringBuilder mods = new StringBuilder(
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project version=\"4\">\n  <component name=\"ProjectModuleManager\">\n    <modules>\n");
+            for (String n : new String[]{"p1", "p2", "p3", "p4"}) {
+                mods.append("      <module fileurl=\"file://$PROJECT_DIR$/.idea/").append(n)
+                        .append(".iml\" filepath=\"$PROJECT_DIR$/.idea/").append(n).append(".iml\" />\n");
+            }
+            mods.append("    </modules>\n  </component>\n</project>\n");
+            Files.writeString(idea.resolve("modules.xml"), mods.toString());
+
+            List<Path> roots = List.of(code);
+            MyPresetFiles.Result r1 = MyPresetFiles.apply(loader, cfg, roots, false, "20261230-000001");
+            eq(r1.globalChanged.size(), 4, "首次应用：应写入 4 个全局预设文件");
+            eq(r1.imlTotal, 3, "首次应用：应扫描到 3 个 Python 模块 .iml（排除 JAVA_MODULE）");
+            eq(r1.imlChanged.size(), 3, "首次应用：3 个 Python 模块 .iml 应写入 docstring 格式");
+            eq(r1.docstringFormat, "NUMPY", "docstring 格式取自预设（NUMPY）");
+            check(r1.warnings.isEmpty(), "首次应用不应有警告: " + r1.warnings);
+            String p1 = Files.readString(idea.resolve("p1.iml"));
+            check(p1.contains("<component name=\"PyDocumentationSettings\">")
+                    && p1.contains("<option name=\"format\" value=\"NUMPY\" />"), "空组件应展开为 NUMPY");
+            check(!p1.contains("\r\n"), "p1 原为 LF，应保持 LF");
+            String p2 = Files.readString(idea.resolve("p2.iml"));
+            check(p2.contains("value=\"NUMPY\""), "无组件 .iml 应在 </module> 前插入 NUMPY");
+            check(p2.contains("\r\n") && !p2.replace("\r\n", "").contains("\n"), "p2 原为 CRLF，应保持 CRLF");
+            String p3 = Files.readString(idea.resolve("p3.iml"));
+            check(p3.contains("value=\"NUMPY\"") && !p3.contains("REST"), "已有 format 应改为 NUMPY");
+            eq(Files.readString(idea.resolve("p4.iml")).contains("PyDocumentationSettings"), false, "非 Python 模块 .iml 不应改动");
+
+            MyPresetFiles.Result r2 = MyPresetFiles.apply(loader, cfg, roots, false, "20261230-000002");
+            eq(r2.globalChanged.size(), 0, "再次应用：全局文件应为 0 改动");
+            eq(r2.globalSame.size(), 4, "再次应用：4 个全局文件已一致");
+            eq(r2.imlChanged.size(), 0, "再次应用：.iml 应为 0 改动（幂等）");
+
+            Path style = cfg.resolve("codestyles").resolve("Default.xml");
+            Files.writeString(style, "<code_scheme/>");
+            MyPresetFiles.Result r3 = MyPresetFiles.apply(loader, cfg, roots, true, "20261230-000003");
+            eq(r3.globalChanged.size(), 1, "globalOnly：应只更新被改坏的 1 个全局文件");
+            eq(r3.imlTotal, 0, "globalOnly：不应扫描项目 .iml");
+            check(Files.isRegularFile(cfg.resolve("codestyles").resolve("Default.xml.bak-20261230-000003")),
+                    "覆盖前应备份为 .bak-时间戳");
+            check(Files.readString(style).contains("RIGHT_MARGIN"), "覆盖后应恢复预设内容");
+            System.out.println("OK PyCharm 全局预设应用（写全局文件/备份/.iml docstring/幂等）正确");
+        } finally {
+            try (java.util.stream.Stream<Path> s = Files.walk(tmp)) {
+                s.sorted(Comparator.reverseOrder()).forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (Exception ignored) {
+                        // 清临时目录失败忽略
+                    }
+                });
+            }
+        }
     }
 
     private static String[] arr(String... values) {
